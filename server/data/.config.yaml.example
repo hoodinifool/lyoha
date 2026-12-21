@@ -1,0 +1,120 @@
+# Переопределения поверх стандартного config.yaml сервера xiaozhi-esp32-server.
+server:
+  ip: 0.0.0.0
+  port: 8000
+  http_port: 8003
+  # Адрес, который OTA-эндпоинт отдаёт роботу для голосового канала
+  websocket: ws://SERVER_LAN_IP:8010/xiaozhi/v1/
+  vision_explain: http://SERVER_LAN_IP:8013/mcp/vision/explain
+  timezone_offset: +3
+  auth:
+    # По одной строке на каждый Wi-Fi MAC
+    enabled: true
+    allowed_devices:
+      - "BOARD_WIFI_MAC"
+
+selected_module:
+  VAD: SileroVAD
+  ASR: GigaAMASR
+  LLM: OpenAIResponses
+  TTS: SileroTTS
+  Memory: mem_local_short
+  Intent: function_call
+
+VAD:
+  SileroVAD:
+    # Ждём 0,8 секунды тишины, чтобы не обрывать фразу при короткой паузе.
+    min_silence_duration_ms: 800
+
+ASR:
+  # GigaAM v2 через sherpa-onnx — основное распознавание
+  GigaAMASR:
+    type: sherpa_ru
+    model_dir: models/sherpa/sherpa-onnx-nemo-ctc-giga-am-v2-russian-2025-04-19
+    num_threads: 3
+    output_dir: tmp/
+
+LLM:
+  OpenAIResponses:
+    type: openai_responses
+    model_name: gpt-6-luna
+    web_search: true
+    web_search_max_uses: 3
+    web_search_city: Moscow
+    # Сервер всегда подключает китайский лунный календарь — Лёхе его не показываем
+    exclude_tools: [get_lunar, self_screen_show_list]
+    max_tokens: 8000
+    # api_key не указываем: берётся из OPENAI_API_KEY (файл .env)
+
+TTS:
+  # Локальный Silero v5_6_ru: сам ставит ударения и «ё». Голоса: aidar, eugene (м), baya, kseniya, xenia (ж)
+  SileroTTS:
+    type: lyoha_tts
+    method: POST
+    url: "http://silero:5000/"
+    params:
+      text: "{prompt_text}"
+      speaker: "eugene"
+    headers: {}
+    format: wav
+    output_dir: tmp/
+    language: "русский"
+
+Memory:
+  mem_local_short:
+    type: mem_local_short
+    llm: OpenAIResponses
+
+# Характер Лёхи. Общие правила голосового помощника — в data/lyoha-prompt-template.txt
+prompt: |
+  Тебя зовут Лёха. Ты весёлый, простой и дружелюбный парень, живёшь в маленьком роботе.
+  Общаешься на «ты», с юмором, но без кривляния. Если тебя позвали просто по имени («Лёха»), бодро откликнись, например: «Да, слушаю!»
+
+prompt_template: data/lyoha-prompt-template.txt
+
+Intent:
+  function_call:
+    type: function_call
+    # handle_exit_intent подключается всегда; китайские новости, смена роли, лунный календарь и Metaso убраны
+    functions:
+      - get_weather_ru
+      # Дела и списки Лёхи (data/planner/planner.db)
+      - plan_add
+      - plan_list
+      - plan_update
+      - plan_show
+      - list_screen
+      # ожидаемые фильмы/сериалы/аниме: даты выхода -> дело «Посмотреть X»
+      - release_add
+      - release_list
+      - release_check
+      - release_update
+      - list_add
+      - list_show
+      - list_remove
+      # Баланс и расходы OpenAI API (считает сам Лёха)
+      - balance_set
+      - balance_show
+      # Музыка из папки server/music
+      - play_music
+      - play_radio
+
+# Слова, по которым сервер сразу закрывает разговор
+exit_commands:
+  - "выход"
+  - "выключись"
+  - "отбой"
+
+# Локальный отклик в lyoha_wake.py заменяет штатные приветствия сервера.
+wakeup_words:
+  - "Лёха"
+  - "Леха"
+enable_greeting: false
+enable_wakeup_words_response_cache: false
+
+system_error_response: "Что-то я подвис, давай попробуем ещё раз чуть позже."
+
+end_prompt:
+  enable: true
+  prompt: |
+    Коротко и тепло попрощайся с собеседником по-русски.

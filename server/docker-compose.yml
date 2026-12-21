@@ -1,0 +1,47 @@
+name: lyoha
+services:
+  silero:
+    build: ./silero
+    restart: always
+    mem_limit: 1600m
+    memswap_limit: 1600m
+    volumes:
+      - ./silero/models:/models:ro
+    # наружу не публикуем — доступен только серверу
+
+
+  xiaozhi-esp32-server:
+    image: ghcr.io/xinnan-tech/xiaozhi-esp32-server@sha256:cececd7752e00e044bf9f099751a140834053573bbe6dd55ecbcedcb20c19c25
+    restart: always
+    depends_on:
+      - silero
+    mem_limit: 2g
+    memswap_limit: 2g
+    env_file: .env            # OPENAI_API_KEY=...
+    environment:
+      - TZ=Europe/Moscow
+      - LYOHA_RELEASE_EVERY_DAYS=14   # фоновая проверка дат выхода; 0 — только по команде
+    ports:
+      - "${LYOHA_BIND_IP:-127.0.0.1}:8010:8000"   # websocket (голос)
+      - "${LYOHA_BIND_IP:-127.0.0.1}:8013:8003"   # OTA / http
+    volumes:
+      - ./data:/opt/xiaozhi-esp32-server/data
+      - ./models/sherpa:/opt/xiaozhi-esp32-server/models/sherpa:ro
+      - ./silero/speech_links.py:/opt/xiaozhi-esp32-server/speech_links.py:ro
+      - ./providers/lyoha_tts.py:/opt/xiaozhi-esp32-server/core/providers/tts/lyoha_tts.py:ro
+      - ./providers/lyoha_auth.py:/opt/xiaozhi-esp32-server/lyoha_auth.py:ro
+      - ./providers/lyoha_wake.py:/opt/xiaozhi-esp32-server/lyoha_wake.py:ro
+      - ./providers/sherpa_ru.py:/opt/xiaozhi-esp32-server/core/providers/asr/sherpa_ru.py:ro
+      - ./providers/get_weather_ru.py:/opt/xiaozhi-esp32-server/plugins_func/functions/get_weather_ru.py:ro
+      - ./planner/lyoha_planner_db.py:/opt/xiaozhi-esp32-server/lyoha_planner_db.py:ro
+      - ./planner/lyoha_releases.py:/opt/xiaozhi-esp32-server/lyoha_releases.py:ro
+      - ./planner/lyoha_planner.py:/opt/xiaozhi-esp32-server/plugins_func/functions/lyoha_planner.py:ro
+      - ./providers/play_music.py:/opt/xiaozhi-esp32-server/plugins_func/functions/play_music.py:ro
+      - ./providers/play_radio.py:/opt/xiaozhi-esp32-server/plugins_func/functions/play_radio.py:ro
+      - ./music:/opt/xiaozhi-esp32-server/music:ro   # свои mp3/wav, можно по папкам
+      - ./providers/openai_responses:/opt/xiaozhi-esp32-server/core/providers/llm/openai_responses:ro
+      - ./providers/mem_local_short.py:/opt/xiaozhi-esp32-server/core/providers/memory/mem_local_short/mem_local_short.py:ro
+      # Проверка ключа и списка устройств
+      - ./providers/patched/websocket_server.py:/opt/xiaozhi-esp32-server/core/websocket_server.py:ro
+      - ./providers/patched/ota_handler.py:/opt/xiaozhi-esp32-server/core/api/ota_handler.py:ro
+      - ./providers/patched/vision_handler.py:/opt/xiaozhi-esp32-server/core/api/vision_handler.py:ro

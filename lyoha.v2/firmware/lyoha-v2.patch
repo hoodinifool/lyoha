@@ -1,0 +1,215 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1df7625..007f05d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -9,5 +9,5 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+ # "Trim" the build. Include the minimal set of components, main, and anything it depends on.
+ idf_build_set_property(MINIMAL_BUILD ON)
+ 
+-set(PROJECT_VER "2.6.0")
++set(PROJECT_VER "2.13.2")
+ project(xiaozhi)
+diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
+index 8577324..7a07d7e 100644
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -170,6 +170,11 @@ elseif(CONFIG_BOARD_TYPE_LICHUANG_DEV_S3)
+     set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)
+     set(BUILTIN_ICON_FONT font_material_symbols_20_4)
+     set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_128)
++elseif(CONFIG_BOARD_TYPE_LYOHA_V2)
++    set(BOARD_DIR "lyoha-v2")
++    set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)
++    set(BUILTIN_ICON_FONT font_material_symbols_20_4)
++    set(DEFAULT_EMOJI_COLLECTION "${PROJECT_DIR}/lyoha/emoji")
+ elseif(CONFIG_BOARD_TYPE_QUANDONG_S3_DEV_2_8_LCD)
+     set(BOARD_DIR "quandong/esp32-s3-spi-2.8")
+     set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)
+@@ -1431,9 +1436,14 @@ function(build_default_assets_bin)
+     # Add default emoji collection if defined
+     if(DEFAULT_EMOJI_COLLECTION)
+         list(APPEND BUILD_ARGS "--emoji_collection" "${DEFAULT_EMOJI_COLLECTION}")
+-        file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS
+-            "${NOTO_FONTS_PATH}/png/${DEFAULT_EMOJI_COLLECTION}/*"
+-        )
++        if(IS_DIRECTORY "${DEFAULT_EMOJI_COLLECTION}")
++            # Custom emoji directory (e.g. lyoha/emoji): rebuild assets when its images change
++            file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS "${DEFAULT_EMOJI_COLLECTION}/*")
++        else()
++            file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS
++                "${NOTO_FONTS_PATH}/png/${DEFAULT_EMOJI_COLLECTION}/*"
++            )
++        endif()
+         list(APPEND DEFAULT_ASSETS_DEPENDENCIES ${DEFAULT_EMOJI_FILES})
+     endif()
+ 
+diff --git a/main/Kconfig.projbuild b/main/Kconfig.projbuild
+index ae0d435..fd7c077 100644
+--- a/main/Kconfig.projbuild
++++ b/main/Kconfig.projbuild
+@@ -337,6 +337,9 @@ choice BOARD_TYPE
+     config BOARD_TYPE_LILYGO_T_DISPLAY_S3_PRO_MVSRLORA_NO_BATTERY
+         bool "LILYGO T-Display-S3-Pro MVSR LoRa (No Battery)"
+         depends on IDF_TARGET_ESP32S3
++    config BOARD_TYPE_LYOHA_V2
++        bool "Lyoha v2 LCDWiki ES3C28P 2.8 inch"
++        depends on IDF_TARGET_ESP32S3
+     config BOARD_TYPE_M5STACK_ATOM_ECHOS3R
+         bool "M5Stack AtomEchoS3R"
+         depends on IDF_TARGET_ESP32S3
+diff --git a/main/application.cc b/main/application.cc
+index 300a36c..161346f 100644
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -1030,9 +1030,13 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
+ #endif
+ }
+ 
++// Лёха: см. custom_wake_word.h
++std::atomic<bool> g_lyoha_speaking{false};
++
+ void Application::HandleStateChangedEvent() {
+     DeviceState new_state = state_machine_.GetState();
+     clock_ticks_ = 0;
++    g_lyoha_speaking = (new_state == kDeviceStateSpeaking);
+     // Any state change invalidates a pending deferred listening start;
+     // the Listening case below re-arms it when needed.
+     pending_listening_start_ = false;
+diff --git a/main/audio/wake_words/custom_wake_word.cc b/main/audio/wake_words/custom_wake_word.cc
+index 8759ef4..b81f514 100644
+--- a/main/audio/wake_words/custom_wake_word.cc
++++ b/main/audio/wake_words/custom_wake_word.cc
+@@ -191,6 +191,19 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
+         input_buffer_.insert(input_buffer_.end(), data, data + samples);
+     }
+     
++    {
++        static int applied = -1;
++        const bool speaking = g_lyoha_speaking.load();
++        if (applied != (int)speaking) {
++            applied = speaking;
++            // Лёха: базовый порог 0.20 хранится в assets и не обновляется по OTA.
++            // В ожидании используем 0.16, во время ответа оставляем 0.12.
++            const float th = threshold_ * (speaking ? 0.6f : 0.8f);
++            multinet_->set_det_threshold(multinet_model_data_, th);
++            ESP_LOGI(TAG, "Wake word threshold %.3f (speaking=%d)", th, (int)speaking);
++        }
++    }
++
+     int chunksize = multinet_->get_samp_chunksize(multinet_model_data_);
+     while (input_buffer_.size() >= chunksize) {
+ #if CONFIG_SEND_WAKE_WORD_DATA
+diff --git a/main/audio/wake_words/custom_wake_word.h b/main/audio/wake_words/custom_wake_word.h
+index 9284cc4..c9605e8 100644
+--- a/main/audio/wake_words/custom_wake_word.h
++++ b/main/audio/wake_words/custom_wake_word.h
+@@ -20,6 +20,10 @@
+ #include "wake_word.h"
+ #include "wake_word_audio_cache.h"
+ 
++// Лёха: true, пока робот говорит. Без эхоподавления динамик глушит микрофон,
++// поэтому на время ответа порог распознавания «Лёха» снижается.
++extern std::atomic<bool> g_lyoha_speaking;
++
+ class CustomWakeWord : public WakeWord {
+ public:
+     CustomWakeWord();
+diff --git a/main/ota.cc b/main/ota.cc
+index 253abfa..e88e503 100644
+--- a/main/ota.cc
++++ b/main/ota.cc
+@@ -1,3 +1,4 @@
++#include "../lyoha/device_auth.h"
+ #include "ota.h"
+ #include "assets/lang_config.h"
+ #include "cjson_utils.h"
+@@ -57,16 +58,7 @@ Ota::~Ota() {
+ }
+ 
+ std::string Ota::GetCheckVersionUrl() {
+-    Settings settings("wifi", false);
+-    std::string url = settings.GetString("ota_url");
+-    if (!wifi_config::IsValidOtaUrl(url)) {
+-        ESP_LOGW(TAG, "Ignoring invalid saved OTA URL; using the default");
+-        url.clear();
+-    }
+-    if (url.empty()) {
+-        url = CONFIG_OTA_URL;
+-    }
+-    return url;
++    return CONFIG_OTA_URL;
+ }
+ 
+ std::unique_ptr<Http> Ota::SetupHttp() {
+@@ -75,6 +67,7 @@ std::unique_ptr<Http> Ota::SetupHttp() {
+     auto http = network->CreateHttp(0);
+     auto user_agent = SystemInfo::GetUserAgent();
+     http->SetHeader("Activation-Version", has_serial_number_ ? "2" : "1");
++    http->SetHeader("X-Lyoha-Key", kDeviceKey);
+     http->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+     http->SetHeader("Client-Id", board.GetUuid());
+     if (has_serial_number_) {
+@@ -315,6 +308,11 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
+ 
+     auto network = Board::GetInstance().GetNetwork();
+     auto http = network->CreateHttp(0);
++    if (firmware_url.rfind(std::string(CONFIG_OTA_URL) + "download/", 0) != 0) {
++        return false;
++    }
++    http->SetHeader("X-Lyoha-Key", kDeviceKey);
++    http->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+     if (auto opened = http->Open("GET", firmware_url); !opened) {
+         ESP_LOGE(TAG, "Failed to open HTTP connection: %s", opened.error().ToString().c_str());
+         return false;
+diff --git a/main/protocols/websocket_protocol.cc b/main/protocols/websocket_protocol.cc
+index 047805c..77853f3 100644
+--- a/main/protocols/websocket_protocol.cc
++++ b/main/protocols/websocket_protocol.cc
+@@ -1,3 +1,4 @@
++#include "../../lyoha/device_auth.h"
+ #include "websocket_protocol.h"
+ #include "application.h"
+ #include "board.h"
+@@ -102,6 +103,10 @@ bool WebsocketProtocol::OpenAudioChannel() {
+         websocket_->SetHeader("Authorization", token.c_str());
+     }
+     websocket_->SetHeader("Protocol-Version", std::to_string(version_).c_str());
++    if (url != kVoiceUrl) {
++        return false;
++    }
++    websocket_->SetHeader("X-Lyoha-Key", kDeviceKey);
+     websocket_->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+     websocket_->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
+ 
+diff --git a/scripts/build_default_assets.py b/scripts/build_default_assets.py
+index d7abd36..50fb9ee 100755
+--- a/scripts/build_default_assets.py
++++ b/scripts/build_default_assets.py
+@@ -861,6 +861,10 @@ def get_emoji_collection_path(default_emoji_collection, noto_fonts_path, project
+     """
+     if not default_emoji_collection:
+         return None
++
++    # A directory path is used as a custom emoji collection (e.g. lyoha/emoji)
++    if os.path.isdir(default_emoji_collection):
++        return default_emoji_collection
+     
+     # Special handling for otto-gif collection
+     if default_emoji_collection == 'otto-gif':
+@@ -1072,12 +1076,15 @@ def main():
+             "language": language,
+             "duration": 3000,  # Default duration in ms
+             "threshold": custom_wake_word_config['threshold'],
++            # Several pronunciations can be given separated by ';' (e.g. "lie ha;liao ha")
+             "commands": [
+                 {
+-                    "command": custom_wake_word_config['wake_word'],
++                    "command": phrase.strip(),
+                     "text": custom_wake_word_config['display'],
+                     "action": "wake"
+                 }
++                for phrase in custom_wake_word_config['wake_word'].split(';')
++                if phrase.strip()
+             ]
+         }
+         print(f"  custom wake word: {custom_wake_word_config['wake_word']} ({custom_wake_word_config['display']})")

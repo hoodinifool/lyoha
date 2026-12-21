@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Лёха · 2.12</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f1e9;color:#20242a;font:16px/1.45 system-ui,sans-serif}
+main{max-width:950px;margin:6vh auto;padding:24px}
+header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ccc9be;padding-bottom:14px;margin-bottom:32px}
+h1{font-size:clamp(28px,6vw,48px);letter-spacing:-.05em;line-height:1;margin:0}
+small{font-size:12px;letter-spacing:1px;color:#51585d;font-weight:650}
+section{display:flex;align-items:center;gap:clamp(24px,6vw,64px);flex-wrap:wrap}
+aside{flex:1;min-width:276px}
+#unit{background:#1b2025;padding:14px;border:1px solid #494b4e;border-radius:26px;box-shadow:0 6px 0 #111518,0 20px 30px #2222}
+#lcd{background:#000;color:white;position:relative;width:320px;height:240px;overflow:hidden;font:20px/1.3 Arial,sans-serif;border-radius:12px}
+#status{height:30px;font-size:16px;text-align:center;line-height:30px;color:#b8c2ce}
+#content{width:100%;height:162px;color:inherit;background:none;border:0;padding:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;cursor:pointer}
+#content.list{align-items:flex-start;justify-content:flex-start;padding:4px 10px;gap:3px}
+#content div{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button{color:inherit;font:inherit;border:0;cursor:pointer}
+button:hover{filter:brightness(1.2)}
+button:focus-visible{outline:3px solid #eb9348;outline-offset:-3px}
+button:active{transform:translateY(1px)}
+#keys{display:grid;grid-template-columns:60px 100px 100px 60px}
+#keys button{background:#29354a;border-radius:10px;height:44px;margin:2px}
+#keys button:nth-child(2){background:#16645D}
+#keys button:nth-child(3){background:#374c85}
+#keys.side{pointer-events:none;position:absolute;top:90px;left:0}
+#keys.side button{pointer-events:auto;height:56px}
+#keys.side button:nth-child(2),#keys.side button:nth-child(3){visibility:hidden}
+#face{width:144px;height:144px;position:absolute;left:88px;top:48px;background:url(concepts-01.png) 0 0/576px 432px}
+.amber{color:#e9a337}.red{color:#ff6262}.blue{color:#729ffe}.gray{color:#9aa3b5}
+nav{display:flex;gap:6px;margin:18px 0;justify-content:center;flex-wrap:wrap}
+nav button,.choices button{background:#e2e0d7;border-radius:9px;padding:8px 13px;font-size:15px;font-weight:600}
+button[aria-pressed=true]{background:#16645d;color:white}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.choices button{display:flex;align-items:center;gap:9px;text-align:left;padding:7px;line-height:1.2}
+.icon{display:inline-block;width:48px;height:48px;flex-shrink:0;background:#000 url(concepts-01.png) 0 0/192px 144px;border-radius:6px}
+p{margin:12px 0;color:#454b52}#story{min-height:72px}
+h2{font-size:22px;letter-spacing:-.02em;margin:0 0 8px}article{border-top:1px solid #ccc9be;padding-top:20px;margin-top:24px}strong{color:#16645d}
+@media(max-width:850px){section{flex-direction:column}main{max-width:490px;padding:16px 10px;margin:10px auto}aside{width:100%}#story{min-height:0}header{margin-bottom:20px}}
+@media(max-width:369px){#unit{padding:3px;border-radius:14px}main{padding:12px 0}article,aside,header{padding-inline:10px}}
+</style>
+<main>
+<header><h1>Лёха <span style="color:#16746a">v2</span></h1><small>МАКЕТ &nbsp; 320 × 240</small></header>
+<section>
+<div>
+<div id="unit"><div id="lcd"><div id="status"></div><button id="content" aria-label="Сменить режим"></button><div id="keys"></div></div></div>
+<nav id="modes"></nav>
+</div>
+<aside>
+<small>ПРИМЕРКА АВАТАРА</small>
+<div id="options" class="choices"></div>
+<p id="story"></p>
+<nav id="moods"></nav>
+</aside>
+</section>
+<article><h2>Попробуй на макете</h2>
+<p>Нажми <strong>Дела</strong>, затем <strong>Все</strong>, чтобы переключаться между рабочими и личными делами. Стрелки листают страницы. <strong>Домой</strong> возвращает к часам. Нажми на часы, чтобы увидеть аватар.</p>
+<p>Звёздочка означает важное дело, красный цвет показывает просрочку. В разговоре кнопки громкости находятся по краям. Нажатие по центру вернёт тебя к часам.</p>
+<p>Это автономная демонстрация с вымышленными делами. На плате остаётся прежний аватар. Размер каждой примерки 144 × 144 пикселя.</p>
+</article></main>
+<script>
+const $=id=>document.getElementById(id);
+const faces=[['Лёха в худи','Знакомые очки и оранжевое худи. Когда ищет ответ, сдвигает очки на нос и поднимает одну бровь.'],['Радио Ё','Две лампочки над корпусом — точки буквы Ё. При обращении загораются обе, при раздумье мигают по очереди, а от смеха глаза превращаются в дуги.'],['Кот-диджей','Рыжий меломан в наушниках. При звуке имени поворачивает ухо, а когда играет радио, кивает в такт.'],['Домовой','Бородатый хранитель домашних дел. В режиме ожидания дремлет под колпаком, а перед важным делом на колпаке вспыхивает молния.']];
+const tasks=[['Р','09:00  Отправить смету','red'],['Л','* 16:30  Забрать заказ','amber'],['Р','17:00  Созвон с командой',''],['Л','19:00  Бассейн',''],['Р','* 21/12  Сдать отчёт','amber'],['Р','22/12  Заказать бумагу',''],['Л','23/12  Забрать посылку',''],['Л','Без даты  Купить лампу','gray'],['Р','Без даты  Проверить сайт','gray']];
+const films=['Прибытие','Достучаться до небес','Марсианин','Зелёная книга','Человек с Земли','День сурка'].map((t,i)=>['',(i+1)+'. '+t,'']);
+let mode=0,face=1,mood=0,page=0,filter=0,volume=75,timer;
+const filters=['Все','Работа','Личное'],moods=['Слушает','Думает','Смеётся'];
+function buttons(id,items,chosen,click){
+ $(id).replaceChildren(...items.map((t,i)=>{let b=document.createElement('button');b.textContent=t;b.onclick=()=>click(i);if(chosen!==null)b.setAttribute('aria-pressed',chosen===i);return b}))
+}
+function go(i){mode=i;page=filter=0;render()}
+function draw(){
+ const ctx=$('digits').getContext('2d');
+ ['010110010010111','111100111101111','000100000100000','111001111001111','111101101101111'].forEach((a,i)=>{
+ ctx.fillStyle=i===2?'#5b8def':'white';[...a].forEach((c,j)=>{if(c==='1')ctx.fillRect(([0,4,8,10,14][i]+j%3)*9,Math.floor(j/3)*9,8,8)})
+ })
+}
+function render(){
+ clearTimeout(timer);
+ buttons('modes',['Часы','Дела','Кино','Аватар'],mode,go);
+ buttons('options',faces.map(f=>f[0]),face,i=>{face=i;go(3)});
+ [...$('options').children].forEach((b,i)=>b.insertAdjacentHTML('afterbegin','<span class="icon" style="background-position:-'+48*i+'px 0"></span>'));
+ buttons('moods',moods,mode===3?mood:-1,i=>{mood=i;go(3)});
+ $('story').textContent=faces[face][1];
+ const chat=mode===3, list=mode===1||mode===2;
+ $('keys').className=chat?'side':'';
+ $('content').className=list?'list':'';
+ $('content').onclick=()=>go(mode===0?3:0);
+ const status=chat?moods[mood]:list?'16:30':'';
+ $('status').textContent=status;
+ if(list){
+ const rows=mode===2?films:tasks.filter(r=>!filter||r[0]===(filter===1?'Р':'Л'));
+ const pages=Math.ceil(rows.length/4);
+ const title=mode===2?'Кино':filter?filters[filter]:'Дела';
+ $('content').innerHTML='<div class="blue">'+title+(pages>1?' &nbsp;'+(page+1)+'/'+pages:'')+'</div>'+rows.slice(page*4,page*4+4).map(r=>'<div class="'+r[2]+'">'+r[1]+'</div>').join('');
+ buttons('keys',['<',mode===2?'Дела':filters[filter],'Домой','>'],null,i=>{
+ if(i===2)return go(0);if(i===1){if(mode===2)return go(1);filter=(filter+1)%3;page=0}
+ else page=Math.max(0,Math.min(pages-1,page+(i===0?-1:1)));render()})
+ }else{
+ $('content').innerHTML=chat?'<div id="face" style="background-position:-'+144*face+'px -'+144*mood+'px"></div>':'<canvas id="digits" width="153" height="45"></canvas><div class="gray">Вс, 20 декабря</div><div>❄ &nbsp; −4° &nbsp; Снег</div><div class="amber">* 16:30 &nbsp; Забрать заказ</div>';
+ if(!chat) draw();
+ buttons('keys',['−','Дела','Кино','+'],null,i=>{
+ if(i===1||i===2)return go(i);
+ volume=Math.max(0,Math.min(100,volume+(i===0?-10:10)));$('status').textContent='Громкость '+volume+'%';
+ clearTimeout(timer);timer=setTimeout(()=>$('status').textContent=status,1500)})
+ }
+}
+render()
+</script></html>

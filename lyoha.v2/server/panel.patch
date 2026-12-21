@@ -1,0 +1,337 @@
+--- a/lyoha_planner.py
++++ b/lyoha_planner.py
+@@ -49,6 +49,13 @@
+     "Без даты вообще — due не передавай."
+ )
+ 
++PLAN_TAGS = {
++    "priority": {"type": "string", "enum": ["normal", "important"],
++                 "description": "Обычное или важное дело. Передавай только если пользователь указал приоритет."},
++    "category": {"type": "string", "enum": ["work", "personal"],
++                 "description": "Рабочее или личное дело. Без явного указания пропускай."},
++}
++
+ plan_add_desc = {
+     "type": "function",
+     "function": {
+@@ -64,6 +71,7 @@
+         "parameters": {
+             "type": "object",
+             "properties": {
++                **PLAN_TAGS,
+                 "title": {"type": "string", "description": "Коротко что сделать, с глаголом: «Позвонить маме», «Встреча с Петей»"},
+                 "due": {"type": "string", "description": "'YYYY-MM-DDTHH:MM' если названо точное время, 'YYYY-MM-DD' если только день; не передавай, если даты нет"},
+                 "daypart": {"type": "string", "enum": ["утро", "день", "после обеда", "вечер", "ночь"],
+@@ -77,9 +85,9 @@
+ 
+ 
+ @register_function("plan_add", plan_add_desc, ToolType.WAIT)
+-def plan_add(title, due=None, notes="", daypart=None):
++def plan_add(title, due=None, notes="", daypart=None, priority=None, category=None):
+     try:
+-        return _ok("Записано: " + db.describe(db.plan_add(title, due, notes, daypart)))
++        return _ok("Записано: " + db.describe(db.plan_add(title, due, notes, daypart, priority, category)))
+     except Exception as e:
+         return _err(e)
+ 
+@@ -97,6 +105,7 @@
+         "parameters": {
+             "type": "object",
+             "properties": {
++                **PLAN_TAGS,
+                 "date_from": {"type": "string", "description": "С какой даты, 'YYYY-MM-DD'"},
+                 "date_to": {"type": "string", "description": "По какую дату включительно, 'YYYY-MM-DD'"},
+                 "text": {"type": "string", "description": "Поиск по словам, например «Петя»"},
+@@ -109,9 +118,9 @@
+ 
+ 
+ @register_function("plan_list", plan_list_desc, ToolType.WAIT)
+-def plan_list(date_from=None, date_to=None, text=None, include_done=False):
++def plan_list(date_from=None, date_to=None, text=None, include_done=False, priority=None, category=None):
+     try:
+-        rows = db.plan_list(date_from, date_to, text, bool(include_done))
++        rows = db.plan_list(date_from, date_to, text, bool(include_done), priority=priority, category=category)
+         if not rows:
+             return _ok("Ничего не найдено.")
+         return _ok(f"Сейчас {db.now_str().replace('T', ' ')}. Найдено {len(rows)}:\n" +
+@@ -125,13 +134,14 @@
+     "function": {
+         "name": "plan_update",
+         "description": (
+-            "Изменить дело: перенести («перенеси встречу на 16:00»), переименовать, отметить сделанным "
++            "Изменить дело, приоритет или категорию («сделай важным», «перенеси в личные»), перенести («перенеси встречу на 16:00»), переименовать, отметить сделанным "
+             "(status=done: «я позвонил маме») или отменить (status=cancelled: «встречи не будет», «удали»). "
+             "Номер дела (id) узнай через plan_list, если его нет в разговоре. Слова о времени переводи так же, как в plan_add."
+         ),
+         "parameters": {
+             "type": "object",
+             "properties": {
++                **PLAN_TAGS,
+                 "id": {"type": "integer", "description": "Номер дела"},
+                 "title": {"type": "string"},
+                 "due": {"type": "string", "description": "Новое время 'YYYY-MM-DDTHH:MM' или 'YYYY-MM-DD'; пустая строка — убрать дату"},
+@@ -147,9 +157,9 @@
+ 
+ 
+ @register_function("plan_update", plan_update_desc, ToolType.WAIT)
+-def plan_update(id, title=None, due=None, notes=None, status=None, daypart=None):
++def plan_update(id, title=None, due=None, notes=None, status=None, daypart=None, priority=None, category=None):
+     try:
+-        return _ok("Обновлено: " + db.describe(db.plan_update(id, title, due, notes, status, daypart)))
++        return _ok("Обновлено: " + db.describe(db.plan_update(id, title, due, notes, status, daypart, priority, category)))
+     except Exception as e:
+         return _err(e)
+ 
+@@ -174,7 +184,7 @@
+             "списком «число/месяц описание» по порядку дат; просроченные (срок прошёл, но не отмечены сделанными) "
+             "горят красным: "
+             "«покажи мои дела», «выведи список дел», «покажи на экране, что у меня ближайшее». "
+-            "Если дел больше, чем влезает, список разбит на страницы — листать кнопками громкости (вверх — дальше, вниз — назад). "
++            "Если дел больше, чем влезает, список разбит на страницы — листать кнопками на устройстве. "
+             "После вызова скажи очень коротко, что показал: если есть просроченные — сколько их и какое самое старое, "
+             "иначе назови ближайшее дело; "
+             "весь список вслух не читай. Если пользователь просит прочитать дела вслух, а не показать, — plan_list."
+@@ -182,6 +192,7 @@
+         "parameters": {
+             "type": "object",
+             "properties": {
++                **PLAN_TAGS,
+                 "date_to": {"type": "string", "description": "Показать только до этой даты включительно, 'YYYY-MM-DD'"},
+             },
+             "required": [],
+@@ -191,10 +202,10 @@
+ 
+ 
+ @register_function("plan_show", plan_show_desc, ToolType.SYSTEM_CTL)
+-async def plan_show(conn, date_to=None, **_):
++async def plan_show(conn, date_to=None, priority=None, category=None, **_):
+     try:
+         limit = 60  # робот листает страницы кнопками громкости
+-        lines, rows, undated_rows, more = db.upcoming_for_screen(limit, date_to)
++        lines, rows, undated_rows, more = db.upcoming_for_screen(limit, date_to, priority=priority, category=category)
+         text = "\n".join(lines) if lines else "Незакрытых дел нет."
+         if more:
+             text += f"\nещё {more}"
+@@ -207,7 +218,7 @@
+             return _ok("Экран робота не поддерживает показ списка (старая прошивка). Прочитай дела вслух коротко:\n"
+                        + "\n".join(db.describe(r) for r in rows))
+         return _ok(f"Показал на экране {len(rows) + len(undated_rows)} дел ({spoken}). "
+-                   + ("Если списка много, скажи, что листать можно кнопками громкости. " if len(lines) > 7 else "")
++                   + ("Если списка много, скажи, что листать можно кнопками на устройстве. " if len(lines) > 7 else "")
+                    + (f"Без даты {len(undated_rows)}. " if undated_rows else "")
+                    + (f"Ещё {more} не поместились." if more else ""))
+     except Exception as e:
+@@ -416,7 +427,7 @@
+         "description": (
+             "Показать список на экране робота: «покажи список фильмов», «выведи на экран покупки», "
+             "«покажи мои списки». Без list_name покажет все списки с количеством пунктов. "
+-            "Длинный список разбит на страницы — листать кнопками громкости (вверх — дальше, вниз — назад). "
++            "Длинный список разбит на страницы — листать кнопками на устройстве. "
+             "После вызова скажи очень коротко, что показал и сколько пунктов; сам список вслух не читай. "
+             "Если просят прочитать вслух, а не показать, — list_show. " + LIST_HINT
+         ),
+@@ -449,7 +460,7 @@
+         if not await _show_on_screen(conn, title, text):
+             return _ok("Экран робота не поддерживает показ списка (старая прошивка). Прочитай вслух коротко: " + fallback)
+         return _ok(f"Показал на экране: {what}."
+-                   + (" Если пунктов много, скажи, что листать можно кнопками громкости." if len(lines) > 7 else "")
++                   + (" Если пунктов много, скажи, что листать можно кнопками на устройстве." if len(lines) > 7 else "")
+                    + ("" if rows else " Список пуст — так и скажи."))
+     except Exception as e:
+         return _err(e)
+--- a/lyoha_planner_db.py
++++ b/lyoha_planner_db.py
+@@ -58,15 +58,20 @@
+     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+     con = sqlite3.connect(DB_PATH, timeout=10)
+     con.row_factory = sqlite3.Row
++    # SQLite's built-in lower() only handles ASCII.
++    con.create_function("fold", 1, lambda s: (s or "").casefold().replace("ё", "е"))
+     con.execute("PRAGMA journal_mode=WAL")
+     con.executescript(SCHEMA)
+     cols = {r[1] for r in con.execute("PRAGMA table_info(plans)")}
+-    if "daypart" not in cols:  # миграция: часть дня без точного времени
+-        try:
+-            con.execute("ALTER TABLE plans ADD COLUMN daypart TEXT")
+-        except sqlite3.OperationalError as e:  # параллельное подключение успело раньше
+-            if "duplicate column" not in str(e):
+-                raise
++    for name, spec in (("daypart", "TEXT"),
++                       ("priority", "TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('normal','important'))"),
++                       ("category", "TEXT CHECK(category IN ('work','personal'))")):
++        if name not in cols:
++            try:
++                con.execute(f"ALTER TABLE plans ADD COLUMN {name} {spec}")
++            except sqlite3.OperationalError as e:
++                if "duplicate column" not in str(e):
++                    raise
+     return con
+ 
+ 
+@@ -118,10 +123,27 @@
+ 
+ # ---------- дела и встречи ----------
+ 
++CATEGORIES = {"work": "работа", "personal": "личное"}
++PRIORITIES = {"normal": "обычное", "important": "важное"}
++
++
++def _tags(priority, category):
++    if priority is not None and priority not in PRIORITIES:
++        raise ValueError("Допустимы normal и important")
++    if category is not None and category not in CATEGORIES:
++        raise ValueError("Допустимы work и personal")
++    return {k: v for k, v in (("priority", priority), ("category", category)) if v is not None}
++
++
+ def describe(row):
+     keys = row.keys()
+     dp = row["daypart"] if "daypart" in keys else None
+     s = f"#{row['id']} {row['title']} — {human_when(row['due'], dp)}"
++    if "priority" in keys:
++        s += " [" + PRIORITIES[row["priority"]]
++        if row["category"]:
++            s += ", " + CATEGORIES[row["category"]]
++        s += "]"
+     if row["notes"]:
+         s += f" ({row['notes']})"
+     if row["status"] != "active":
+@@ -140,21 +162,26 @@
+     return due, daypart
+ 
+ 
+-def plan_add(title, due=None, notes="", daypart=None):
++def plan_add(title, due=None, notes="", daypart=None, priority="normal", category=None):
++    _tags(priority, category)
+     due, daypart = _check(due, daypart)
+     with connect() as con:
+         cur = con.execute(
+-            "INSERT INTO plans(title, notes, due, daypart, created_at) VALUES (?,?,?,?,?)",
+-            (title.strip(), notes or "", due, daypart, now_str()),
++            "INSERT INTO plans(title, notes, due, daypart, created_at, priority, category) VALUES (?,?,?,?,?,?,?)",
++            (title.strip(), notes or "", due, daypart, now_str(), priority or "normal", category),
+         )
+         return con.execute("SELECT * FROM plans WHERE id=?", (cur.lastrowid,)).fetchone()
+ 
+ 
+-def plan_list(date_from=None, date_to=None, text=None, include_done=False, undated=True):
++def plan_list(date_from=None, date_to=None, text=None, include_done=False, undated=True,
++              priority=None, category=None, limit=60):
+     """Дела в интервале дат (включительно). Без интервала — все активные.
+     undated=True добавляет дела без даты, когда интервал не задан."""
+     sql = "SELECT * FROM plans WHERE 1=1"
+     args = []
++    for key, value in _tags(priority, category).items():
++        sql += f" AND {key}=?"
++        args.append(value)
+     if not include_done:
+         sql += " AND status='active'"
+     if date_from or date_to:
+@@ -168,17 +195,22 @@
+     elif not undated:
+         sql += " AND due IS NOT NULL"
+     if text:
+-        sql += " AND (lower(title) LIKE ? OR lower(notes) LIKE ?)"
+-        args += [f"%{text.lower()}%", f"%{text.lower()}%"]
++        sql += " AND (instr(fold(title), fold(?)) OR instr(fold(notes), fold(?)))"
++        args += [text, text]
+     sql += (" ORDER BY due IS NULL, substr(due,1,10), CASE WHEN length(due)>10 THEN substr(due,12,5) ELSE "
+             "CASE daypart WHEN 'утро' THEN '08:00' WHEN 'день' THEN '13:00' WHEN 'после обеда' THEN '15:00' "
+-            "WHEN 'вечер' THEN '19:00' WHEN 'ночь' THEN '23:00' ELSE '' END END, id LIMIT 60")
++            "WHEN 'вечер' THEN '19:00' WHEN 'ночь' THEN '23:00' ELSE '' END END, id LIMIT ?")
++    args.append(limit)
+     with connect() as con:
+         return con.execute(sql, args).fetchall()
+ 
+ 
+-def plan_update(plan_id, title=None, due=None, notes=None, status=None, daypart=None):
++def plan_update(plan_id, title=None, due=None, notes=None, status=None, daypart=None,
++                priority=None, category=None):
+     sets, args = [], []
++    for key, value in _tags(priority, category).items():
++        sets.append(f"{key}=?")
++        args.append(value)
+     if due is not None or daypart is not None:
+         with connect() as con:
+             r = con.execute("SELECT due, daypart FROM plans WHERE id=?", (int(plan_id),)).fetchone()
+@@ -369,11 +401,11 @@
+     return due < now.date().isoformat()
+ 
+ 
+-def upcoming_for_screen(limit=60, date_to=None, max_undated=60):
++def upcoming_for_screen(limit=60, date_to=None, max_undated=60, priority=None, category=None):
+     """Список для экрана (робот сам делит его на страницы): сначала дела без даты («~— описание», серым),
+     затем все незакрытые дела с датой по порядку дат, включая просроченные («!» — красным).
+     Возвращает строки, показанные записи с датой, показанные без даты и сколько не поместилось."""
+-    all_rows = plan_list()  # активные: с датой по порядку, без даты — в конце
++    all_rows = plan_list(priority=priority, category=category, limit=-1)  # активные: с датой по порядку, без даты — в конце
+     undated = [r for r in all_rows if not r["due"]]
+     dated = [r for r in all_rows if r["due"]]
+     if date_to:
+@@ -382,8 +414,10 @@
+     shown_undated = undated[:min(max_undated, limit)]
+     shown_dated = dated[:limit - len(shown_undated)]
+     now = datetime.now(TZ)
+-    lines = [f"~— {r['title']}" for r in shown_undated]
+-    lines += [("!" if is_overdue(r, now) else "") + f"{r['due'][8:10]}/{r['due'][5:7]} {r['title']}"
++    def caption(r):
++        return ("* " if r["priority"] == "important" else "") + r["title"]
++    lines = [f"~— {caption(r)}" for r in shown_undated]
++    lines += [("!" if is_overdue(r, now) else "") + f"{r['due'][8:10]}/{r['due'][5:7]} {caption(r)}"
+               for r in shown_dated]
+     more = len(undated) - len(shown_undated) + len(dated) - len(shown_dated)
+     return lines, shown_dated, shown_undated, more
+--- a/ota_handler.py
++++ b/ota_handler.py
+@@ -1,5 +1,6 @@
+ # Лёха: копия из xiaozhi-esp32-server с исправлениями безопасности (см. комментарии «Лёха»).
+ import json
++import lyoha_panel
+ import time
+ import base64
+ import hashlib
+@@ -151,6 +152,8 @@
+         - check data/bin for newer firmware for that model
+         - if found a newer firmware, set firmware.url to the download endpoint
+         """
++        if request.headers.get("X-Lyoha-Panel") == "1":
++            return await lyoha_panel.handle(request, self.allowed_devices)
+         if not self.auth_enable or not authorized(request.headers, self.allowed_devices):
+             return web.Response(status=403)
+         try:
+@@ -305,6 +308,9 @@
+                     f"查找型号 {device_model} 的固件，找到 {len(candidates)} 个候选"
+                 )
+ 
++                if device_model == "lyoha-v2" and (device_id not in self.allowed_devices or
++                                                   not lyoha_panel.paired(device_id, client_id)):
++                    candidates = []
+                 chosen_url = ""
+                 chosen_version = device_version
+ 
+@@ -319,13 +325,15 @@
+                         chosen_url = vision_url.replace(
+                             "/mcp/vision/explain", f"/xiaozhi/ota/download/{fname}"
+                         )
++                        if device_model == "lyoha-v2":
++                            chosen_url += "?ticket=" + lyoha_panel.ticket(fname)
+                         break
+ 
+                 if chosen_url:
+                     return_json["firmware"]["version"] = chosen_version
+                     return_json["firmware"]["url"] = chosen_url
+                     self.logger.bind(tag=TAG).info(
+-                        f"为设备 {device_id} 下发固件 {chosen_version} [如果地址前缀有误，请检查配置文件中的server.vision_explain]-> {chosen_url} "
++                        f"为设备 {device_id} 下发固件 {chosen_version} "
+                     )
+                 else:
+                     self.logger.bind(tag=TAG).info(
+@@ -385,6 +393,8 @@
+             if not re.match(r"^[A-Za-z0-9\.\-_]+\.bin$", fname):
+                 raise web.HTTPBadRequest(text="invalid filename")
+ 
++            if fname.startswith("lyoha-v2_") and not lyoha_panel.valid_ticket(fname, request.query.get("ticket", "")):
++                raise web.HTTPForbidden()
+             file_path = os.path.join(self.bin_dir, fname)
+             # ensure realpath is under bin_dir
+             file_real = os.path.realpath(file_path)

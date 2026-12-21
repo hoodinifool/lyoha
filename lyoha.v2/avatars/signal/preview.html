@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ЛЁХА / 2.13.1 · Экран и голос</title>
+<style>
+@font-face{font-family:Manrope;src:url('fonts/Manrope.ttf');font-weight:200 800}
+@font-face{font-family:Oxanium;src:url('fonts/Oxanium.ttf');font-weight:200 800}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#62f6c0;--line:#293236;--dim:#a1adb1}
+body{margin:0;color:#e5efee;background:#0a0e10;font:550 15px/1.5 Manrope,sans-serif}
+main{width:min(1112px,95vw);margin:auto;padding:36px 22px 22px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding-bottom:22px;border-bottom:1px solid var(--line)}
+h1{font-size:30px;font-weight:800;letter-spacing:-.06em;line-height:1;margin:0}
+h1::before{content:'';display:inline-block;width:7px;height:7px;background:var(--mint);margin:0 31px 11px 1px;box-shadow:0 10px var(--mint),10px -7px var(--mint),10px 3px var(--mint),10px 13px var(--mint),20px 0 var(--mint),20px 10px var(--mint)}
+small,.nums{font:600 14px/1.4 Oxanium,Manrope,sans-serif;letter-spacing:.06em;color:var(--dim)}
+small{font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+h1 span{display:inline-block;color:var(--mint);font:500 17px Oxanium;margin-left:12px;letter-spacing:0}
+p{margin:0;color:var(--dim)}
+section{display:grid;grid-template-columns: minmax(0,1.12fr) minmax(0,1fr);gap:54px;margin:32px 0}
+h2{font-size:21px;letter-spacing:-.035em;margin:0;font-weight:670}
+button{color:inherit;background:transparent;font:inherit;cursor:pointer;transition:background .16s,border-color .16s;color-scheme:dark;padding:0;border:none;touch-action:manipulation}
+button:hover{color:white;filter:brightness(1.18)}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+button:active{filter:brightness(.85)}
+.flat{font-size:14px;color:var(--mint);padding:4px 8px}
+#stage{min-height:402px;display:grid;place-items:center;position:relative;margin:16px 0 20px;background:radial-gradient(ellipse at center,#1d2b2b 0%,transparent 71%),radial-gradient(#253031 1px, transparent 1px) 0 0/14px 14px}
+#device{background:black;outline:1px solid #415053;border:9px solid #151c1f;box-shadow:0 18px 34px #000b, inset 0 0 0 1px #000;border-radius:20px;overflow:hidden}
+#lcd{width:320px;height:240px;color:#f7fbff;position:relative;overflow:hidden;background:black;font:570 17px/22px Manrope;transform-origin:top left;touch-action:none;user-select:none}
+#bar{height:30px;text-align:center;padding:4px 0;position:relative}
+#bar svg{position:absolute;left:14px;top:7px;width:18px;height:16px}
+#content{width:100%;height:162px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;cursor:pointer;outline-offset:-2px}
+#content.chat{height:210px}
+#content.list{align-items:flex-start;justify-content:flex-start;padding:6px 13px;gap:7px}
+#content.list div{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#content.list b{font:750 20px/24px Manrope;color:#42d9aa;border-bottom:1px solid #23433c;width:100%;text-align:left;padding-bottom:5px}
+#content time{font:570 68px/47px Oxanium;margin:7px 0 3px;letter-spacing:2px}
+.date{color:#87979f}
+.weather{color:#43cfa2;line-height:24px}
+.focus{width:300px;padding:5px 8px;margin-top:3px;border-radius:9px;background:#231d12;color:#ffce84}
+.amber{color:#ffbe66}.red{color:#ff7778}.dim{color:#93a5ab}
+#keys{position:absolute;left:0;top:192px;display:grid;grid-template-columns:60px 100px 100px 60px;pointer-events:none}
+#keys button{margin:2px 3px;height:42px;border-radius:12px;border:1px solid #253137;background:#10191d;color:#dcedf0;pointer-events:auto;font:750 20px Manrope}
+#keys button:nth-child(2){background:#62f6c0;color:#03221a;border:none;font:570 17px Manrope}
+#keys button:nth-child(3){background:#15312f;border-color:#245349;color:#88ffd8;font:570 17px Manrope}
+#keys.side{top:90px}
+#keys.side button{border-radius:27px;height:56px}
+#keys.side button:nth-child(2),#keys.side button:nth-child(3){visibility:hidden}
+canvas{image-rendering:pixelated;display:block;width:144px;height:144px}
+#badge{position:absolute;right:9px;top:3px;width:24px;height:24px}
+#hero{position:absolute;left:88px;top:48px}
+#subtitle{position:absolute;bottom:7px}
+#grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0 20px}
+#grid button{position:relative;padding:14px 14px 12px;border:1px solid var(--line);border-radius:16px;background:#020405;overflow:hidden}
+#grid button[aria-pressed=true]{border-color:var(--mint);background:linear-gradient(180deg,#000 66%,#0b211e)}
+#grid button[aria-pressed=true]::after{content:'';position:absolute;right:13px;top:13px;background:var(--mint);width:7px;height:7px;border-radius:50%;box-shadow:0 0 10px #62f6c08c}
+#grid canvas{margin:auto;max-width:100%;height:auto;aspect-ratio:1}
+#grid button .nums{font-size:12px;color:#869398}
+#grid .row{margin-top:5px;font-weight:650;font-size:16px}
+nav{display:flex;gap:4px;padding:4px;background:#111719;border-radius:13px;border:1px solid #222b2e}
+nav button{font-size:14px;padding:9px 2px;flex:1;border-radius:9px;color:#a7b3b6;font-weight:650}
+nav button[aria-pressed=true]{background:#263433;color:#b1ffe6}
+#hint,#note{font-size:14px;line-height:1.55;margin-top:14px}
+footer{padding:18px 0;border-top:1px solid var(--line);font-size:13px;color:var(--dim)}
+footer div{display:flex;gap:12px;align-items:center}
+#play{border-radius:30px;border:1px solid #3a4847;padding:8px 17px;font-size:14px}
+#play::before{content:'Ⅱ';font-weight:bold;font-family:Arial;color:var(--mint);margin-right:9px}
+#play.still::before{content:'▶'}
+@media(max-width:980px){section{gap:20px}main{padding-inline:6px}#grid button{padding-inline:8px}}
+@media(max-width:780px){main{width:min(96vw,530px);padding-top:18px}section{display:block;margin:20px auto}aside{margin-top:30px}footer{align-items:flex-start;flex-direction:column}#stage{min-height:0;padding:16px 0}#grid{gap:8px}#grid .row{font-size:14px}h2{font-size:19px}}
+</style>
+<main>
+<header><h1>ЛЁХА<span>2.13.1</span></h1><button id="play">Пауза</button></header>
+<section>
+<div>
+<div class="row"><h2>Экран</h2><button class="flat" id="size">Показать 1:1</button></div>
+<div id="stage"><div id="device"><div id="lcd">
+<div id="bar"><svg viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M1 4 Q10 -3 19 4 M4 7.5 Q10 2.5 16 7.5 M7 11 Q10 8.5 13 11 M10 14h.1"/></svg><span id="status"></span><canvas id="badge" width="24" height="24" hidden></canvas></div>
+<button id="content" aria-label="Перейти к часам или диалогу"></button>
+<div id="keys"></div></div></div></div>
+<nav id="modes" aria-label="Экраны"></nav>
+<p id="hint"></p></div>
+<aside>
+<div class="row"><h2>Облако</h2><small>144 × 144 px</small></div>
+<div id="grid"></div>
+
+<p id="note">Выбери состояние облака. В макете пульсация имитирует речь, на плате она зависит от громкости голоса Лёхи.</p>
+</aside>
+</section>
+<footer><span>Автономный макет · Дела и фильмы для примера</span><div><span class="nums">ESP32-S3</span> / <span class="nums">320 × 240</span></div></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const wasm=new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob('RENDERER_BIN'),c=>c.charCodeAt(0)))).exports;
+const grid=$('grid'), content=$('content'), lcd=$('lcd');
+let mode=0,phase=1,vol=75,filter=0,page=0,full=true,paused=matchMedia('(prefers-reduced-motion: reduce)').matches,timer;
+const phases=['Покой','Слушает','Думает','Говорит'],modes=['Диалог','Часы','Дела','Кино'],filters=['Все','Работа','Личное'];
+const jobs=[['Р','09:00  Отправить смету','red'],['Л','* 16:30  Забрать заказ','amber'],['Р','17:00  Созвон с командой',''],['Л','19:00  Бассейн',''],['Р','* 21/12  Сдать отчёт','amber'],['Р','22/12  Обновить прайс',''],['Л','23/12  Забрать посылку',''],['Л','Без даты  Купить лампу','dim'],['Р','Без даты  Проверить сайт','dim']];
+const movies=['Прибытие','Луна 2112','Солярис','Марсианин','Начало','Обливион'].map((t,i)=>['',(i+1)+'.  '+t,'']);
+const hints=['Кнопки по бокам меняют громкость. Касание по центру завершит ответ.','Коснись часов для разговора. Под погодой показано ближайшее важное дело.','Кнопка «Все» переключает рабочие и личные дела. Стрелки или свайпы листают страницы.','В «Кино» открывается список фильмов. Нажми стрелку для следующей страницы.'];
+const turns=[.036,.332,.596,.844];let last=0;
+function controls(id,labels,click){
+ $(id).replaceChildren(...labels.map((v,i)=>{const b=document.createElement('button');b.textContent=v;b.onclick=()=>click(i);return b}))
+}
+function selected(id,n){[...$(id).children].forEach((b,i)=>b.setAttribute('aria-pressed',i===n))}
+function canvas(){const c=document.createElement('canvas');c.width=c.height=144;return c}
+function go(n){mode=n;filter=page=0;update()}
+controls('grid',phases,i=>{phase=i;go(0)});
+const buffers=phases.map((name,i)=>{
+ const b=grid.children[i], c=canvas();b.innerHTML='<div class="row"><span>'+name+'</span><span class="nums">0'+(i+1)+'</span></div>';b.prepend(c);return {c,ctx:c.getContext('2d',{alpha:false}),img:new ImageData(144,144)}
+});
+controls('modes',modes,go);
+function copyPixels(address,ctx,img){
+ const a=img.data;
+ const pixels=new Uint16Array(wasm.memory.buffer,address,a.length/4);
+ for(let j=0,k=0;j<pixels.length;j++,k+=4){
+ const v=pixels[j];a[k]=(v>>11)*255/31;a[k+1]=(v>>5&63)*255/63;a[k+2]=(v&31)*255/31;a[k+3]=255}
+ ctx.putImageData(img,0,0);
+}
+copyPixels(wasm.badge(),$('badge').getContext('2d'),new ImageData(24,24));
+function paint(){
+ const amp=.1+.9*Math.abs(Math.sin(79*turns[3])*Math.cos(31*turns[3]));
+ buffers.forEach(({c,ctx,img},i)=>{
+ copyPixels(wasm.render(i,turns[i],amp),ctx,img);
+ if(mode===0&&phase===i)$('hero').getContext('2d').drawImage(c,0,0)
+ });
+}
+function run(now){
+ if(!paused&&now-last>=70){
+  last=now;
+  for(let i=0;i<4;i++)turns[i]=(turns[i]+[.005,.008,.018,.009][i])%1;
+  paint()
+ }
+ requestAnimationFrame(run)
+}
+function size(){let z=Math.min(full?1.5:1,($('stage').clientWidth-20)/320);lcd.style.transform='scale('+z+')';$('device').style.width=(320*z+18)+'px';$('device').style.height=(240*z+18)+'px';$('size').textContent=full?'Показать 1:1':'Увеличить'}
+function toggle(){ $('play').classList.toggle('still',paused);$('play').textContent=paused?'Запустить':'Пауза'}
+$('play').onclick=()=>{paused=!paused;toggle()};$('size').onclick=()=>{full=!full;size()};window.onresize=size;
+function turn(delta){page=Math.max(0,Math.min(Math.ceil(rows().length/4)-1,page+delta));update()}
+function rows(){return mode===3?movies:jobs.filter(r=>!filter||r[0]===(filter===1?'Р':'Л'))}
+function status(){return mode===0?['Ожидание','Слушаю','Думаю','Говорю'][phase]:mode===1?'':'16:24'}
+function volume(delta){vol=Math.max(0,Math.min(100,vol+delta));$('status').textContent='Громкость '+vol+'%';clearTimeout(timer);timer=setTimeout(()=>$('status').textContent=status(),1400)}
+let start,ignore=false;
+content.onpointerdown=e=>{start=[e.clientX,e.clientY];ignore=false;content.setPointerCapture(e.pointerId)};
+content.onpointerup=e=>{
+ if(!start)return;
+ const dx=e.clientX-start[0],dy=e.clientY-start[1],horizontal=Math.abs(dx)>Math.abs(dy);
+ start=null;if(Math.max(Math.abs(dx),Math.abs(dy))<36)return;
+ ignore=true;
+ const step=(horizontal?dx:dy)<0?1:-1;
+ if(mode>=2)turn(step);else if(!horizontal) volume(step*10)
+};
+content.onclick=e=>{if(ignore&&e.detail){ignore=false;return}go(mode===1?0:1)};
+function update(){
+ clearTimeout(timer);
+ selected('grid',phase);selected('modes',mode);$('badge').style.display=mode===0?'none':'block';
+ $('hint').textContent=hints[mode];$('status').textContent=status();
+ content.className=mode===0?'chat':mode===1?'clock':'list';
+ $('keys').className=mode===0?'side':'';
+ if(mode<2){
+ if(mode===0){
+ const hero=canvas();hero.id='hero';content.replaceChildren(hero);
+ if(phase===3)content.insertAdjacentHTML('beforeend','<span id="subtitle">Заказ можно забрать в 16:30.</span>')
+ }else content.innerHTML='<div class="date">воскресенье, 20 декабря</div><time>16:24</time><div class="weather">❄ &nbsp; −4° &nbsp;Снег</div><div class="focus">* 16:30 &nbsp; Забрать заказ</div>';
+ controls('keys',['−','Дела','Кино','+'],i=>{if(i===0||i===3)volume(i===0?-10:10);else go(i+1)})
+ }else{
+ const data=rows(),pages=Math.ceil(data.length/4);
+ content.innerHTML='<b>'+(mode===3?'Кино':filter?filters[filter]:'Дела')+(pages>1?' &nbsp;'+(page+1)+'/'+pages:'')+'</b>'+data.slice(4*page,4*page+4).map(r=>'<div class="'+r[2]+'">'+r[1]+'</div>').join('');
+ controls('keys',['<',mode===3?'Дела':filters[filter],'Домой','>'],i=>{
+ if(i===2)return go(1);if(i===1){if(mode===3)return go(2);filter=(filter+1)%3;page=0;update()}else turn(i===0?-1:1)})
+ }
+ paint()
+}
+size();toggle();update();requestAnimationFrame(run);
+</script>
+<!-- FONT_NOTICES -->
+</html>

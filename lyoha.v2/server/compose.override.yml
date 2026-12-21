@@ -1,0 +1,8 @@
+services:
+  xiaozhi-esp32-server:
+    volumes:
+      - ../lyoha.v2/server/runtime/lyoha_planner_db.py:/opt/xiaozhi-esp32-server/lyoha_planner_db.py:ro
+      - ../lyoha.v2/server/runtime/lyoha_planner.py:/opt/xiaozhi-esp32-server/plugins_func/functions/lyoha_planner.py:ro
+      - ../lyoha.v2/server/runtime/ota_handler.py:/opt/xiaozhi-esp32-server/core/api/ota_handler.py:ro
+      - ../lyoha.v2/server/lyoha_panel.py:/opt/xiaozhi-esp32-server/lyoha_panel.py:ro
+      - ../lyoha.v2/server/pair.local.json:/opt/xiaozhi-esp32-server/pair.local.json:ro

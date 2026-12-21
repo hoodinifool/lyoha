@@ -1,0 +1,11 @@
+/work/
+/dist/
+*.log
+/backups/
+/device.local.json
+/firmware/board/panel_seed.h
+/server/pair.local.json
+__pycache__/
+/server/runtime*/
+
+/*.jpg

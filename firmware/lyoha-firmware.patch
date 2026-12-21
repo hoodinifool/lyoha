@@ -1,0 +1,1359 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1df7625..735f36a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -9,5 +9,5 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+ # "Trim" the build. Include the minimal set of components, main, and anything it depends on.
+ idf_build_set_property(MINIMAL_BUILD ON)
+ 
+-set(PROJECT_VER "2.6.0")
++set(PROJECT_VER "2.10.2")
+ project(xiaozhi)
+diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
+index 8577324..512703c 100644
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -851,7 +851,7 @@ elseif(CONFIG_BOARD_TYPE_ZHENGCHEN_1_54TFT_WIFI)
+     set(BOARD_DIR "zhengchen/1.54tft-wifi")
+     set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)
+     set(BUILTIN_ICON_FONT font_material_symbols_20_4)
+-    set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
++    set(DEFAULT_EMOJI_COLLECTION "${PROJECT_DIR}/lyoha/emoji")  # Лёха: свой пиксельный набор эмоций
+ elseif(CONFIG_BOARD_TYPE_MINSI_K08_DUAL)
+     set(BOARD_DIR "minsi-k08-dual")
+     set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)
+@@ -1431,9 +1431,14 @@ function(build_default_assets_bin)
+     # Add default emoji collection if defined
+     if(DEFAULT_EMOJI_COLLECTION)
+         list(APPEND BUILD_ARGS "--emoji_collection" "${DEFAULT_EMOJI_COLLECTION}")
+-        file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS
+-            "${NOTO_FONTS_PATH}/png/${DEFAULT_EMOJI_COLLECTION}/*"
+-        )
++        if(IS_DIRECTORY "${DEFAULT_EMOJI_COLLECTION}")
++            # Custom emoji directory (e.g. lyoha/emoji): rebuild assets when its images change
++            file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS "${DEFAULT_EMOJI_COLLECTION}/*")
++        else()
++            file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS
++                "${NOTO_FONTS_PATH}/png/${DEFAULT_EMOJI_COLLECTION}/*"
++            )
++        endif()
+         list(APPEND DEFAULT_ASSETS_DEPENDENCIES ${DEFAULT_EMOJI_FILES})
+     endif()
+ 
+diff --git a/main/application.cc b/main/application.cc
+index 300a36c..161346f 100644
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -1030,9 +1030,13 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
+ #endif
+ }
+ 
++// Лёха: см. custom_wake_word.h
++std::atomic<bool> g_lyoha_speaking{false};
++
+ void Application::HandleStateChangedEvent() {
+     DeviceState new_state = state_machine_.GetState();
+     clock_ticks_ = 0;
++    g_lyoha_speaking = (new_state == kDeviceStateSpeaking);
+     // Any state change invalidates a pending deferred listening start;
+     // the Listening case below re-arms it when needed.
+     pending_listening_start_ = false;
+diff --git a/main/audio/wake_words/custom_wake_word.cc b/main/audio/wake_words/custom_wake_word.cc
+index 8759ef4..b81f514 100644
+--- a/main/audio/wake_words/custom_wake_word.cc
++++ b/main/audio/wake_words/custom_wake_word.cc
+@@ -191,6 +191,19 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
+         input_buffer_.insert(input_buffer_.end(), data, data + samples);
+     }
+     
++    {
++        static int applied = -1;
++        const bool speaking = g_lyoha_speaking.load();
++        if (applied != (int)speaking) {
++            applied = speaking;
++            // Лёха: базовый порог 0.20 хранится в assets и не обновляется по OTA.
++            // В ожидании используем 0.16, во время ответа оставляем 0.12.
++            const float th = threshold_ * (speaking ? 0.6f : 0.8f);
++            multinet_->set_det_threshold(multinet_model_data_, th);
++            ESP_LOGI(TAG, "Wake word threshold %.3f (speaking=%d)", th, (int)speaking);
++        }
++    }
++
+     int chunksize = multinet_->get_samp_chunksize(multinet_model_data_);
+     while (input_buffer_.size() >= chunksize) {
+ #if CONFIG_SEND_WAKE_WORD_DATA
+diff --git a/main/audio/wake_words/custom_wake_word.h b/main/audio/wake_words/custom_wake_word.h
+index 9284cc4..c9605e8 100644
+--- a/main/audio/wake_words/custom_wake_word.h
++++ b/main/audio/wake_words/custom_wake_word.h
+@@ -20,6 +20,10 @@
+ #include "wake_word.h"
+ #include "wake_word_audio_cache.h"
+ 
++// Лёха: true, пока робот говорит. Без эхоподавления динамик глушит микрофон,
++// поэтому на время ответа порог распознавания «Лёха» снижается.
++extern std::atomic<bool> g_lyoha_speaking;
++
+ class CustomWakeWord : public WakeWord {
+ public:
+     CustomWakeWord();
+diff --git a/main/boards/zhengchen/1.54tft-wifi/config.h b/main/boards/zhengchen/1.54tft-wifi/config.h
+index f7d971a..b7f307a 100644
+--- a/main/boards/zhengchen/1.54tft-wifi/config.h
++++ b/main/boards/zhengchen/1.54tft-wifi/config.h
+@@ -14,8 +14,8 @@
+ #define AUDIO_I2S_SPK_GPIO_LRCK GPIO_NUM_16
+ 
+ #define BOOT_BUTTON_GPIO        GPIO_NUM_0
+-#define VOLUME_UP_BUTTON_GPIO   GPIO_NUM_10
+-#define VOLUME_DOWN_BUTTON_GPIO GPIO_NUM_39
++#define VOLUME_UP_BUTTON_GPIO   GPIO_NUM_39  // Лёха: кнопки громкости поменяны местами (было 10)
++#define VOLUME_DOWN_BUTTON_GPIO GPIO_NUM_10  // Лёха: было 39
+ 
+ #define DISPLAY_SDA GPIO_NUM_41
+ #define DISPLAY_SCL GPIO_NUM_42
+@@ -25,13 +25,17 @@
+ 
+ #define DISPLAY_WIDTH   240
+ #define DISPLAY_HEIGHT  240
+-#define DISPLAY_SWAP_XY  false
+-#define DISPLAY_MIRROR_X false
+-#define DISPLAY_MIRROR_Y false
++#define DISPLAY_SWAP_XY  true   // Лёха: экран повёрнут на 270° по часовой (90° + переворот)
++#define DISPLAY_MIRROR_X false  // Лёха: 270° = swap_xy + mirror_y + сдвиг 80 по X
++#define DISPLAY_MIRROR_Y true
+ #define BACKLIGHT_INVERT false
+ #define DISPLAY_OFFSET_X  0
+ #define DISPLAY_OFFSET_Y  0
+ 
++// Лёха: аппаратный сдвиг окна ST7789 (память 240x320) при зеркалировании длинной оси
++#define DISPLAY_GAP_X  80
++#define DISPLAY_GAP_Y  0
++
+ #define DISPLAY_BACKLIGHT_PIN GPIO_NUM_20
+ #define DISPLAY_BACKLIGHT_OUTPUT_INVERT false
+ 
+diff --git a/main/boards/zhengchen/1.54tft-wifi/lyoha_idle_clock.h b/main/boards/zhengchen/1.54tft-wifi/lyoha_idle_clock.h
+new file mode 100644
+index 0000000..4c8e391
+--- /dev/null
++++ b/main/boards/zhengchen/1.54tft-wifi/lyoha_idle_clock.h
+@@ -0,0 +1,158 @@
++// Лёха: пиксельные часы и погода для экрана ожидания.
++// Рисование прямо в буфер холста LVGL (RGB565): цифры 3x5 и значки погоды 8x8,
++// каждая «клетка» — квадрат scale x scale с зазором 1 px, чтобы был виден пиксель.
++#ifndef LYOHA_IDLE_CLOCK_H
++#define LYOHA_IDLE_CLOCK_H
++
++#include <lvgl.h>
++#include <cstdint>
++#include <cstring>
++
++namespace lyoha_clock {
++
++// Цифры 3x5, строки сверху вниз, биты слева направо (0b100 = левая клетка).
++static const uint8_t kDigits[10][5] = {
++    {0b111, 0b101, 0b101, 0b101, 0b111},  // 0
++    {0b010, 0b110, 0b010, 0b010, 0b111},  // 1
++    {0b111, 0b001, 0b111, 0b100, 0b111},  // 2
++    {0b111, 0b001, 0b111, 0b001, 0b111},  // 3
++    {0b101, 0b101, 0b111, 0b001, 0b001},  // 4
++    {0b111, 0b100, 0b111, 0b001, 0b111},  // 5
++    {0b111, 0b100, 0b111, 0b101, 0b111},  // 6
++    {0b111, 0b001, 0b010, 0b010, 0b010},  // 7
++    {0b111, 0b101, 0b111, 0b101, 0b111},  // 8
++    {0b111, 0b101, 0b111, 0b001, 0b111},  // 9
++};
++
++// "HH:MM": 3 + 1 + 3 + 1 + 1(двоеточие) + 1 + 3 + 1 + 3 = 17 колонок, 5 строк.
++constexpr int kCols = 17;
++constexpr int kRows = 5;
++
++inline void FillCell(uint16_t* buf, int buf_w, int cx, int cy, int scale, uint16_t color) {
++    int x0 = cx * scale, y0 = cy * scale;
++    int inner = scale > 3 ? scale - 1 : scale;  // зазор между «пикселями»
++    for (int y = 0; y < inner; y++) {
++        uint16_t* row = buf + (y0 + y) * buf_w + x0;
++        for (int x = 0; x < inner; x++) {
++            row[x] = color;
++        }
++    }
++}
++
++inline void Fill(uint16_t* buf, int w, int h, uint16_t color) {
++    for (int i = 0; i < w * h; i++) {
++        buf[i] = color;
++    }
++}
++
++// buf размером (kCols*scale) x (kRows*scale)
++inline void DrawTime(uint16_t* buf, int scale, int hour, int minute, bool colon_on,
++                     uint16_t bg, uint16_t fg, uint16_t accent) {
++    const int w = kCols * scale, h = kRows * scale;
++    Fill(buf, w, h, bg);
++    const int digits[4] = {hour / 10, hour % 10, minute / 10, minute % 10};
++    const int col_start[4] = {0, 4, 10, 14};
++    for (int d = 0; d < 4; d++) {
++        for (int r = 0; r < kRows; r++) {
++            for (int c = 0; c < 3; c++) {
++                if (kDigits[digits[d]][r] & (0b100 >> c)) {
++                    FillCell(buf, w, col_start[d] + c, r, scale, fg);
++                }
++            }
++        }
++    }
++    if (colon_on) {
++        FillCell(buf, w, 8, 1, scale, accent);
++        FillCell(buf, w, 8, 3, scale, accent);
++    }
++}
++
++// Значки погоды 8x8. '.' — пусто, Y жёлтый, W белый, G серый, B синий, C голубой.
++enum class Icon { Sun, Partly, Cloud, Fog, Rain, Snow, Storm };
++
++inline const char* const* IconRows(Icon icon) {
++    static const char* const sun[8] = {"Y..Y..Y.", ".Y.Y.Y..", "..YYY...", "YYYYYYY.",
++                                       "..YYY...", ".Y.Y.Y..", "Y..Y..Y.", "........"};
++    static const char* const partly[8] = {"Y.Y.....", ".YYY....", "YYWWW...", ".WWWWW..",
++                                          "WWWWWWW.", ".WWWWWW.", "........", "........"};
++    static const char* const cloud[8] = {"........", "...WW...", ".WWWWW..", "WWWWWWW.",
++                                         "WWWWWWWW", ".WWWWWW.", "........", "........"};
++    static const char* const fog[8] = {"........", "GGGGGGG.", "........", ".GGGGGGG",
++                                       "........", "GGGGGGG.", "........", "........"};
++    static const char* const rain[8] = {"...WW...", ".WWWWW..", "WWWWWWW.", ".WWWWWW.",
++                                        "........", "B..B..B.", ".B..B..B", "........"};
++    static const char* const snow[8] = {"...WW...", ".WWWWW..", "WWWWWWW.", ".WWWWWW.",
++                                        "........", "C.C.C.C.", "........", ".C.C.C.C"};
++    static const char* const storm[8] = {"...GG...", ".GGGGG..", "GGGGGGG.", ".GGYGGG.",
++                                         "...Y....", "..YY....", "...Y....", "..Y....."};
++    switch (icon) {
++        case Icon::Sun: return sun;
++        case Icon::Partly: return partly;
++        case Icon::Cloud: return cloud;
++        case Icon::Fog: return fog;
++        case Icon::Rain: return rain;
++        case Icon::Snow: return snow;
++        default: return storm;
++    }
++}
++
++// Код погоды WMO (Open-Meteo) -> значок и короткое описание по-русски.
++inline Icon IconForCode(int code) {
++    if (code <= 1) return Icon::Sun;
++    if (code == 2) return Icon::Partly;
++    if (code == 3) return Icon::Cloud;
++    if (code == 45 || code == 48) return Icon::Fog;
++    if ((code >= 71 && code <= 77) || code == 85 || code == 86) return Icon::Snow;
++    if (code >= 95) return Icon::Storm;
++    return Icon::Rain;
++}
++
++inline const char* TextForCode(int code) {
++    if (code == 0) return "ясно";
++    if (code == 1) return "почти ясно";
++    if (code == 2) return "облачно";
++    if (code == 3) return "пасмурно";
++    if (code == 45 || code == 48) return "туман";
++    if (code >= 51 && code <= 57) return "морось";
++    if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return "дождь";
++    if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "снег";
++    if (code >= 95) return "гроза";
++    return "";
++}
++
++// buf размером (8*scale) x (8*scale)
++inline void DrawIcon(uint16_t* buf, int scale, Icon icon, uint16_t bg) {
++    const int w = 8 * scale;
++    Fill(buf, w, w, bg);
++    const char* const* rows = IconRows(icon);
++    for (int r = 0; r < 8; r++) {
++        for (int c = 0; c < 8; c++) {
++            lv_color_t color;
++            switch (rows[r][c]) {
++                case 'Y': color = lv_color_hex(0xFFC83D); break;
++                case 'W': color = lv_color_hex(0xE8EAF0); break;
++                case 'G': color = lv_color_hex(0x8A8F9C); break;
++                case 'B': color = lv_color_hex(0x4C8DFF); break;
++                case 'C': color = lv_color_hex(0xA8E4FF); break;
++                default: continue;
++            }
++            FillCell(buf, w, c, r, scale, lv_color_to_u16(color));
++        }
++    }
++}
++
++inline const char* WeekdayRu(int wday) {
++    static const char* const names[7] = {"воскресенье", "понедельник", "вторник", "среда",
++                                         "четверг", "пятница", "суббота"};
++    return names[(wday % 7 + 7) % 7];
++}
++
++inline const char* MonthRu(int mon) {
++    static const char* const names[12] = {"января", "февраля", "марта", "апреля", "мая", "июня",
++                                          "июля", "августа", "сентября", "октября", "ноября", "декабря"};
++    return names[(mon % 12 + 12) % 12];
++}
++
++}  // namespace lyoha_clock
++
++#endif  // LYOHA_IDLE_CLOCK_H
+diff --git a/main/boards/zhengchen/1.54tft-wifi/power_manager.h b/main/boards/zhengchen/1.54tft-wifi/power_manager.h
+index de6e82d..c83b2fd 100644
+--- a/main/boards/zhengchen/1.54tft-wifi/power_manager.h
++++ b/main/boards/zhengchen/1.54tft-wifi/power_manager.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <atomic>
+ #include <vector>
+ #include <functional>
+ #include <esp_log.h>
+@@ -14,19 +15,16 @@ private:
+     // 定时器句柄
+     esp_timer_handle_t timer_handle_;
+     std::function<void(bool)> on_charging_status_changed_;
+-    std::function<void(bool)> on_low_battery_status_changed_;
+     std::function<void(float)> on_temperature_changed_; 
+ 
+     gpio_num_t charging_pin_ = GPIO_NUM_NC;
+     std::vector<uint16_t> adc_values_;
+-    uint32_t battery_level_ = 0;
+-    bool is_charging_ = false;
+-    bool is_low_battery_ = false;
++    std::atomic<int> battery_level_{-1};  // Await the first complete sample window.
++    std::atomic<bool> is_charging_{false};
+     float current_temperature_ = 0.0f;
+     int ticks_ = 0;
+     const int kBatteryAdcInterval = 60;
+     const int kBatteryAdcDataCount = 3;
+-    const int kLowBatteryLevel = 20;
+     const int kTemperatureReadInterval = 10; // 每 10 秒读取一次温度
+ 
+     adc_oneshot_unit_handle_t adc_handle_;
+@@ -92,35 +90,28 @@ private:
+             {2488, 80},
+             {2606, 100}
+         };
++        int level = 0;
+         // 低于最低值时
+         if (average_adc < levels[0].adc) {
+-            battery_level_ = 0;
++            level = 0;
+         }
+         // 高于最高值时
+         else if (average_adc >= levels[5].adc) {
+-            battery_level_ = 100;
++            level = 100;
+         } else {
+             // 线性插值计算中间值
+             for (int i = 0; i < 5; i++) {
+                 if (average_adc >= levels[i].adc && average_adc < levels[i+1].adc) {
+                     float ratio = static_cast<float>(average_adc - levels[i].adc) / (levels[i+1].adc - levels[i].adc);
+-                    battery_level_ = levels[i].level + ratio * (levels[i+1].level - levels[i].level);
++                    level = levels[i].level + ratio * (levels[i+1].level - levels[i].level);
+                     break;
+                 }
+             }
+         }
+-        // 检查是否达到低电量阈值
+-        if (adc_values_.size() >= kBatteryAdcDataCount) {
+-            bool new_low_battery_status = battery_level_ <= kLowBatteryLevel;
+-            if (new_low_battery_status != is_low_battery_) {
+-                is_low_battery_ = new_low_battery_status;
+-                if (on_low_battery_status_changed_) {
+-                    on_low_battery_status_changed_(is_low_battery_);
+-                }
+-            }
++        if (adc_values_.size() == kBatteryAdcDataCount) {
++            battery_level_ = level;
+         }
+-
+-        ESP_LOGI("PowerManager", "ADC value: %d average: %ld level: %ld", adc_value, average_adc, battery_level_);
++        ESP_LOGI("PowerManager", "ADC value: %d average: %ld level: %d", adc_value, average_adc, level);
+     }
+ 
+     void ReadTemperature() {
+@@ -161,7 +152,7 @@ public:
+             .skip_unhandled_events = true,
+         };
+         ESP_ERROR_CHECK(esp_timer_create(&timer_args, &timer_handle_));
+-        ESP_ERROR_CHECK(esp_timer_start_periodic(timer_handle_, 1000000));
++
+ 
+         // 初始化 ADC
+         adc_oneshot_unit_init_cfg_t init_config = {
+@@ -187,6 +178,8 @@ public:
+         ESP_LOGI("PowerManager", "Temperature sensor initialized (new driver)");
+     }
+ 
++    void Start() { ESP_ERROR_CHECK(esp_timer_start_periodic(timer_handle_, 1000000)); }
++
+     ~PowerManager() {
+         if (timer_handle_) {
+             esp_timer_stop(timer_handle_);
+@@ -217,7 +210,7 @@ public:
+     }
+ 
+     // 获取电池电量
+-    uint8_t GetBatteryLevel() {
++    int GetBatteryLevel() const {
+         // 返回电池电量
+         return battery_level_;
+     }
+@@ -228,10 +221,6 @@ public:
+         on_temperature_changed_ = callback; 
+     }
+ 
+-    void OnLowBatteryStatusChanged(std::function<void(bool)> callback) {
+-        on_low_battery_status_changed_ = callback;
+-    }
+-
+     void OnChargingStatusChanged(std::function<void(bool)> callback) {
+         on_charging_status_changed_ = callback;
+     }
+diff --git a/main/boards/zhengchen/1.54tft-wifi/zhengchen-1.54tft-wifi.cc b/main/boards/zhengchen/1.54tft-wifi/zhengchen-1.54tft-wifi.cc
+index 5f7c305..7277aeb 100644
+--- a/main/boards/zhengchen/1.54tft-wifi/zhengchen-1.54tft-wifi.cc
++++ b/main/boards/zhengchen/1.54tft-wifi/zhengchen-1.54tft-wifi.cc
+@@ -9,15 +9,39 @@
+ #include "led/single_led.h"
+ #include "assets/lang_config.h"
+ #include "power_manager.h"
++#include "settings.h"
++#include "mcp_server.h"
++#include <esp_app_desc.h>
++#include "system_info.h"
++#include "display/lvgl_display/lvgl_theme.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cstdio>
++#include <vector>
+ 
+ #include <esp_log.h>
+ #include <esp_lcd_panel_vendor.h>
+ 
+ #include <driver/rtc_io.h>
+ #include <esp_sleep.h>
++#include <esp_system.h>
++#include <esp_timer.h>
++#include <cJSON.h>
++#include <soc/rtc_cntl_reg.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
+ 
+ #define TAG "ZHENGCHEN_1_54TFT_WIFI"
+ 
++// Лёха: перезагрузка прямо в режим прошивки (ROM download mode) без кнопки BOOT.
++// Флаг в RTC-регистре читает ROM-загрузчик при следующем старте.
++static void RebootToDownloadMode() {
++    ESP_LOGW(TAG, "Rebooting into download mode");
++    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
++    esp_restart();
++}
++
+ class ZHENGCHEN_1_54TFT_WIFI : public WifiBoard {
+ private:
+     Button boot_button_;
+@@ -79,6 +103,11 @@ private:
+         
+         boot_button_.OnClick([this]() {
+             power_save_timer_->WakeUp();
++            if (list_until_us_ > esp_timer_get_time()) {  // первое нажатие только убирает список
++                list_until_us_ = 1;
++                display_->HideList();
++                return;
++            }
+             auto& app = Application::GetInstance();
+             if (app.GetDeviceState() == kDeviceStateStarting) {
+                 EnterWifiConfigMode();
+@@ -103,23 +132,40 @@ private:
+ 
+         volume_up_button_.OnClick([this]() {
+             power_save_timer_->WakeUp();
+-            auto codec = GetAudioCodec();
+-            auto volume = codec->output_volume() + 10;
+-            if (volume > 100) {
+-                volume = 100;
+-            }
+-            codec->SetOutputVolume(volume);
+-            GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume/10));
++            const auto pressed_us = esp_timer_get_time();
++            Application::GetInstance().Schedule([this, pressed_us]() {
++                if (RepeatFinishedTimer(pressed_us)) return;
++                if (ListVisible()) {  // при открытом списке дел кнопка листает страницы
++                    display_->TurnListPage(1);
++                    list_until_us_ = esp_timer_get_time() + kListShowUs;
++                    return;
++                }
++                auto codec = GetAudioCodec();
++                auto volume = codec->output_volume() + 10;
++                if (volume > 100) {
++                    volume = 100;
++                }
++                codec->SetOutputVolume(volume);
++                GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume/10));
++            });
+         });
+ 
+         volume_up_button_.OnLongPress([this]() {
+             power_save_timer_->WakeUp();
++            if (EnterDownloadModeIfBothVolumeHeld()) {
++                return;
++            }
+             GetAudioCodec()->SetOutputVolume(100);
+             GetDisplay()->ShowNotification(Lang::Strings::MAX_VOLUME);
+         });
+ 
+         volume_down_button_.OnClick([this]() {
+             power_save_timer_->WakeUp();
++            if (ListVisible()) {  // при открытом списке дел кнопка листает страницы
++                display_->TurnListPage(-1);
++                list_until_us_ = esp_timer_get_time() + kListShowUs;
++                return;
++            }
+             auto codec = GetAudioCodec();
+             auto volume = codec->output_volume() - 10;
+             if (volume < 0) {
+@@ -131,11 +177,27 @@ private:
+ 
+         volume_down_button_.OnLongPress([this]() {
+             power_save_timer_->WakeUp();
++            if (EnterDownloadModeIfBothVolumeHeld()) {
++                return;
++            }
+             GetAudioCodec()->SetOutputVolume(0);
+             GetDisplay()->ShowNotification(Lang::Strings::MUTED);
+         });
+     }
+ 
++    // Лёха: обе кнопки громкости зажаты 2 с -> режим прошивки (кнопки активны низким уровнем).
++    bool EnterDownloadModeIfBothVolumeHeld() {
++        if (gpio_get_level(VOLUME_UP_BUTTON_GPIO) != 0 || gpio_get_level(VOLUME_DOWN_BUTTON_GPIO) != 0) {
++            return false;
++        }
++        download_mode_ = true;
++        display_->UpdateIdleClock(false);  // убрать часы, чтобы надпись была видна
++        GetDisplay()->SetChatMessage("system", "Режим прошивки");
++        vTaskDelay(pdMS_TO_TICKS(800));
++        RebootToDownloadMode();
++        return true;
++    }
++
+     void InitializeSt7789Display() {
+         ESP_LOGD(TAG, "Install panel IO");
+         esp_lcd_panel_io_spi_config_t io_config = {};
+@@ -158,14 +220,261 @@ private:
+         ESP_ERROR_CHECK(esp_lcd_panel_init(panel_));
+         ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_, DISPLAY_SWAP_XY));
+         ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y));
++        ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_, DISPLAY_GAP_X, DISPLAY_GAP_Y));
+         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_, true));
+ 
+-        display_ = new ZHENGCHEN_LcdDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, 
++        // Лёха: тему выбираем ДО создания дисплея — его конструктор читает её из настроек,
++        // а интерфейс (SetupUI) строится позже уже по выбранной теме.
++        MigrateToDarkThemeOnce();
++
++        display_ = new ZHENGCHEN_LcdDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
+             DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
++        display_->SetLowBatteryThreshold(20);
+         display_->SetupHighTempWarningPopup();
++
++        // Темы созданы конструктором; подложку под текстом тоже делаем чёрной (по умолчанию #1F1F1F).
++        auto dark = LvglThemeManager::GetInstance().GetTheme("dark");
++        if (dark != nullptr) {
++            dark->set_chat_background_color(lv_color_black());
++            dark->set_assistant_bubble_color(lv_color_black());
++        }
++    }
++
++    // Лёха: один раз переключить на тёмную тему (чёрный фон). Флаг в своём пространстве NVS,
++    // чтобы потом выбор светлой темы голосом сохранялся.
++    void MigrateToDarkThemeOnce() {
++        Settings lyoha("lyoha", true);
++        if (lyoha.GetInt("black_screen", 0) == 1) {
++            return;
++        }
++        Settings display_settings("display", true);
++        display_settings.SetString("theme", "dark");
++        lyoha.SetInt("black_screen", 1);
++    }
++
++    struct Countdown {
++        int id;
++        std::string name;
++        int64_t deadline_us;
++    };
++
++    // The application task owns the queue. The clock callback posts at most one update.
++    std::vector<Countdown> timers_;
++    std::atomic<bool> timer_visible_{false};
++    std::atomic<bool> tick_pending_{false};
++    int next_timer_id_ = 1;
++    int64_t alarm_until_us_ = 0;
++    std::string alarm_text_;
++    Countdown repeat_timer_{};
++    int64_t alarm_start_us_ = 0;
++
++    void InsertTimer(Countdown timer) {
++        auto pos = std::upper_bound(timers_.begin(), timers_.end(), timer.deadline_us,
++            [](int64_t deadline, const Countdown& t) { return deadline < t.deadline_us; });
++        timers_.insert(pos, std::move(timer));
++    }
++
++    bool RepeatFinishedTimer(int64_t pressed_us) {
++        if (pressed_us < alarm_start_us_ || pressed_us >= alarm_until_us_ ||
++            repeat_timer_.id == 0 || timers_.size() >= 8) return false;
++        repeat_timer_.deadline_us = esp_timer_get_time() + 60000000;
++        InsertTimer(repeat_timer_);
++        alarm_until_us_ = 0;
++        UpdateCountdown();
++        return true;
++    }
++
++    static std::string Remaining(const Countdown& timer, int64_t now) {
++        int seconds = static_cast<int>(std::max<int64_t>(0, timer.deadline_us - now + 999999) / 1000000);
++        char text[24];
++        snprintf(text, sizeof(text), "%d:%02d", seconds / 60, seconds % 60);
++        return text;
++    }
++
++    void UpdateCountdown() {
++        const auto now = esp_timer_get_time();
++        std::string finished;
++        size_t finished_count = 0;
++        while (!timers_.empty() && timers_.front().deadline_us <= now) {
++            if (!finished.empty()) finished += ", ";
++            finished += timers_.front().name;
++            ++finished_count;
++            repeat_timer_ = timers_.front();
++            timers_.erase(timers_.begin());
++        }
++        if (!finished.empty()) {
++            alarm_text_ = "Готово: " + finished;
++            alarm_start_us_ = now;
++            alarm_until_us_ = now + 8000000;
++            if (finished_count > 1) repeat_timer_.id = 0;
++            power_save_timer_->WakeUp();
++            Application::GetInstance().PlaySound(Lang::Sounds::OGG_EXCLAMATION);
++        }
++
++        std::string text;
++        if (now < alarm_until_us_) {
++            text = alarm_text_;
++            if (repeat_timer_.id && timers_.size() < 8) text = "+ ещё минута\n" + text;
++        } else if (!timers_.empty()) {
++            const auto& next = timers_.front();
++            text = Remaining(next, now) + "  " + next.name;
++        }
++        display_->SetCountdown(text);
++        timer_visible_ = !text.empty();
++    }
++
++    void InitializeCountdownTools() {
++        auto& mcp = McpServer::GetInstance();
++        mcp.AddTool("self.timer.start", "Запустить локальный таймер. seconds — длительность в секундах, name — короткое название.",
++            PropertyList({Property("seconds", kPropertyTypeInteger, 1, 86400),
++                          Property("name", kPropertyTypeString, std::string("Таймер")).SetMaxLength(64)}),
++            [this](const PropertyList& p) -> ReturnValue {
++                UpdateCountdown();
++                if (timers_.size() >= 8) return std::string("Уже запущено восемь таймеров");
++                auto name = p["name"].value<std::string>();
++                if (name.empty()) name = "Таймер";
++                const int id = next_timer_id_++;
++                const int seconds = p["seconds"].value<int>();
++                InsertTimer({id, name, esp_timer_get_time() + seconds * 1000000LL});
++                UpdateCountdown();
++                return "Запущен таймер " + name + " (id " + std::to_string(id) + ")";
++            });
++        mcp.AddTool("self.timer.list", "Проверить оставшееся время и номера активных таймеров.",
++            PropertyList(), [this](const PropertyList&) -> ReturnValue {
++                UpdateCountdown();
++                if (timers_.empty()) return std::string("Активных таймеров нет");
++                std::string result;
++                const auto now = esp_timer_get_time();
++                for (const auto& timer : timers_) {
++                    result += std::to_string(timer.id) + " " + timer.name + " " + Remaining(timer, now) + "\n";
++                }
++                return result;
++            });
++        mcp.AddTool("self.timer.cancel", "Отменить один таймер по id из self.timer.list.",
++            PropertyList({Property("id", kPropertyTypeInteger)}), [this](const PropertyList& p) -> ReturnValue {
++                UpdateCountdown();
++                const int id = p["id"].value<int>();
++                auto it = std::find_if(timers_.begin(), timers_.end(), [id](const auto& t) { return t.id == id; });
++                if (it == timers_.end()) return std::string("Такого активного таймера нет");
++                auto name = it->name;
++                timers_.erase(it);
++                UpdateCountdown();
++                return "Отменён таймер " + name;
++            });
+     }
+ 
+     void InitializeTools() {
++        // Лёха: сервер показывает на экране список (например, ближайшие дела).
++        // Claude этот инструмент не видит — его вызывает серверный plan_show.
++        McpServer::GetInstance().AddTool("self.screen.show_list",
++            "Show a text list on the screen for a while (lines separated by \\n).",
++            PropertyList({Property("title", kPropertyTypeString), Property("text", kPropertyTypeString),
++                          Property("seconds", kPropertyTypeInteger, 30, 5, 300)}),
++            [this](const PropertyList& properties) -> ReturnValue {
++                auto title = properties["title"].value<std::string>();
++                auto text = properties["text"].value<std::string>();
++                int seconds = properties["seconds"].value<int>();
++                list_until_us_ = esp_timer_get_time() + (int64_t)seconds * 1000000;
++                display_->ShowList(title, text);
++                return true;
++            });
++    }
++
++    // ---------- Лёха: часы и погода в режиме ожидания ----------
++    esp_timer_handle_t idle_clock_timer_ = nullptr;
++    int idle_seconds_ = 0;
++    volatile bool download_mode_ = false;
++    volatile int64_t list_until_us_ = 0;  // до какого момента показывать список
++    static constexpr int64_t kListShowUs = 45 * 1000000LL;  // после листания список виден ещё 45 с
++    bool ListVisible() const { return list_until_us_ > esp_timer_get_time(); }
++
++    void InitializeIdleClock() {
++        esp_timer_create_args_t args = {
++            .callback = [](void* arg) { static_cast<ZHENGCHEN_1_54TFT_WIFI*>(arg)->OnIdleClockTick(); },
++            .arg = this,
++            .dispatch_method = ESP_TIMER_TASK,
++            .name = "lyoha_clock",
++            .skip_unhandled_events = true,
++        };
++        ESP_ERROR_CHECK(esp_timer_create(&args, &idle_clock_timer_));
++        ESP_ERROR_CHECK(esp_timer_start_periodic(idle_clock_timer_, 1000 * 1000));
++        xTaskCreate([](void* arg) { static_cast<ZHENGCHEN_1_54TFT_WIFI*>(arg)->WeatherLoop(); },
++                    "lyoha_weather", 6144, this, 1, nullptr);
++    }
++
++    void OnIdleClockTick() {
++        if (timer_visible_) {
++            if (!tick_pending_.exchange(true)) {
++                Application::GetInstance().Schedule([this]() {
++                    UpdateCountdown();
++                    tick_pending_ = false;
++                });
++            }
++        }
++        // Часы появляются после 5 с непрерывного ожидания, чтобы не закрывать
++        // короткие сообщения (подсказка при старте, ошибки соединения).
++        bool idle = Application::GetInstance().GetDeviceState() == kDeviceStateIdle;
++        idle_seconds_ = idle ? idle_seconds_ + 1 : 0;
++        if (list_until_us_ != 0) {
++            if (esp_timer_get_time() < list_until_us_) {
++                idle_seconds_ = 0;  // пока виден список, часы не показываем
++                return;
++            }
++            list_until_us_ = 0;
++            display_->HideList();
++        }
++        display_->UpdateIdleClock(idle_seconds_ >= 5 && !download_mode_);
++    }
++
++    void WeatherLoop() {
++        vTaskDelay(pdMS_TO_TICKS(20 * 1000));  // дать подключиться к Wi-Fi
++        while (true) {
++            bool ok = FetchWeather();
++            vTaskDelay(pdMS_TO_TICKS(ok ? 30 * 60 * 1000 : 2 * 60 * 1000));
++        }
++    }
++
++    bool FetchWeather() {
++        auto network = GetNetwork();
++        if (network == nullptr) {
++            return false;
++        }
++        auto http = network->CreateHttp(0);
++        if (!http) {
++            return false;
++        }
++        http->SetTimeout(10000);
++        // Москва; погода от Open-Meteo, без ключа
++        const char* url = "https://api.open-meteo.com/v1/forecast?latitude=55.7558&longitude=37.6176"
++                          "&current=temperature_2m,weather_code&timezone=Europe%2FMoscow";
++        if (auto opened = http->Open("GET", url); !opened) {
++            ESP_LOGW(TAG, "Weather: request failed");
++            return false;
++        }
++        auto status = http->GetStatusCode();
++        std::string body = http->ReadAll();
++        http->Close();
++        if (!status || *status != 200) {
++            ESP_LOGW(TAG, "Weather: HTTP status error");
++            return false;
++        }
++        cJSON* root = cJSON_ParseWithLength(body.data(), body.size());
++        if (root == nullptr) {
++            return false;
++        }
++        bool ok = false;
++        cJSON* current = cJSON_GetObjectItem(root, "current");
++        if (cJSON_IsObject(current)) {
++            cJSON* temp = cJSON_GetObjectItem(current, "temperature_2m");
++            cJSON* code = cJSON_GetObjectItem(current, "weather_code");
++            if (cJSON_IsNumber(temp) && cJSON_IsNumber(code)) {
++                display_->SetIdleWeather(static_cast<float>(temp->valuedouble), code->valueint);
++                ESP_LOGI(TAG, "Weather: %.1f C, code %d", temp->valuedouble, code->valueint);
++                ok = true;
++            }
++        }
++        cJSON_Delete(root);
++        return ok;
+     }
+ 
+ public:
+@@ -173,12 +482,15 @@ public:
+         boot_button_(BOOT_BUTTON_GPIO),
+         volume_up_button_(VOLUME_UP_BUTTON_GPIO),
+         volume_down_button_(VOLUME_DOWN_BUTTON_GPIO) {
+-        InitializePowerManager();
+         InitializePowerSaveTimer();
+         InitializeSpi();
+         InitializeButtons();
+-        InitializeSt7789Display();  
++        InitializeSt7789Display();
++        InitializePowerManager();
++        power_manager_->Start();
+         InitializeTools();
++        InitializeCountdownTools();
++        InitializeIdleClock();
+         GetBacklight()->RestoreBrightness();
+     }
+ 
+@@ -201,14 +513,10 @@ public:
+     }
+ 
+     virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
+-        static bool last_discharging = false;
++        level = power_manager_->GetBatteryLevel();
++        if (level < 0) return false;
+         charging = power_manager_->IsCharging();
+         discharging = power_manager_->IsDischarging();
+-        if (discharging != last_discharging) {
+-            power_save_timer_->SetEnabled(discharging);
+-            last_discharging = discharging;
+-        }
+-        level = std::max<uint32_t>(power_manager_->GetBatteryLevel(), 20);
+         return true;
+     }
+ 
+diff --git a/main/boards/zhengchen/1.54tft-wifi/zhengchen_lcd_display.h b/main/boards/zhengchen/1.54tft-wifi/zhengchen_lcd_display.h
+index fa6222a..1da7564 100644
+--- a/main/boards/zhengchen/1.54tft-wifi/zhengchen_lcd_display.h
++++ b/main/boards/zhengchen/1.54tft-wifi/zhengchen_lcd_display.h
+@@ -4,6 +4,14 @@
+ #include "display/lcd_display.h"
+ #include "lvgl_theme.h"
+ #include <esp_lvgl_port.h>
++#include <esp_heap_caps.h>
++#include <cmath>
++#include <cstdio>
++#include <ctime>
++#include <string>
++#include <vector>
++#include <algorithm>
++#include "lyoha_idle_clock.h"
+ 
+ class ZHENGCHEN_LcdDisplay : public SpiLcdDisplay {
+ protected:
+@@ -59,6 +67,365 @@ public:
+             lv_obj_add_flag(high_temp_popup_, LV_OBJ_FLAG_HIDDEN);
+         }
+     }
++
++    // ---------- Лёха: часы и погода в режиме ожидания ----------
++private:
++    static constexpr int kClockScale = 10;  // 17x5 клеток -> 170x50 px
++    static constexpr int kIconScale = 4;    // 8x8 клеток -> 32x32 px
++    lv_obj_t* idle_box_ = nullptr;
++    lv_obj_t* clock_canvas_ = nullptr;
++    lv_obj_t* date_label_ = nullptr;
++    lv_obj_t* weather_row_ = nullptr;
++    lv_obj_t* weather_icon_ = nullptr;
++    lv_obj_t* weather_label_ = nullptr;
++    uint16_t* clock_buf_ = nullptr;
++    uint16_t* icon_buf_ = nullptr;
++    int64_t clock_retry_us_ = 0;
++    int last_clock_key_ = -1;
++    int weather_code_ = -1;
++    float weather_temp_ = 0;
++    bool weather_dirty_ = false;
++
++    bool CreateIdleClock() {
++        if (idle_box_ != nullptr) {
++            return true;
++        }
++        if (container_ == nullptr || top_bar_ == nullptr || esp_timer_get_time() < clock_retry_us_) {
++            return false;
++        }
++        auto theme = static_cast<LvglTheme*>(current_theme_);
++        const int cw = lyoha_clock::kCols * kClockScale, ch = lyoha_clock::kRows * kClockScale;
++        const int iw = 8 * kIconScale;
++        clock_buf_ = static_cast<uint16_t*>(heap_caps_malloc(cw * ch * 2, MALLOC_CAP_SPIRAM));
++        icon_buf_ = static_cast<uint16_t*>(heap_caps_malloc(iw * iw * 2, MALLOC_CAP_SPIRAM));
++        if (clock_buf_ == nullptr || icon_buf_ == nullptr) {
++            heap_caps_free(clock_buf_);
++            heap_caps_free(icon_buf_);
++            clock_buf_ = nullptr;
++            icon_buf_ = nullptr;
++            clock_retry_us_ = esp_timer_get_time() + 30000000;
++            return false;
++        }
++
++        lv_obj_update_layout(top_bar_);
++        const int top = lv_obj_get_height(top_bar_);
++        idle_box_ = lv_obj_create(lv_screen_active());
++        lv_obj_set_size(idle_box_, LV_HOR_RES, LV_VER_RES - top);
++        lv_obj_set_pos(idle_box_, 0, top);
++        lv_obj_set_style_radius(idle_box_, 0, 0);
++        lv_obj_set_style_border_width(idle_box_, 0, 0);
++        lv_obj_set_style_pad_all(idle_box_, 0, 0);
++        lv_obj_set_style_bg_color(idle_box_, theme->background_color(), 0);
++        lv_obj_set_style_bg_opa(idle_box_, LV_OPA_COVER, 0);
++        lv_obj_set_scrollbar_mode(idle_box_, LV_SCROLLBAR_MODE_OFF);
++        lv_obj_remove_flag(idle_box_, LV_OBJ_FLAG_SCROLLABLE);
++        lv_obj_set_flex_flow(idle_box_, LV_FLEX_FLOW_COLUMN);
++        lv_obj_set_flex_align(idle_box_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
++        lv_obj_set_style_pad_row(idle_box_, 10, 0);
++
++        clock_canvas_ = lv_canvas_create(idle_box_);
++        lv_canvas_set_buffer(clock_canvas_, clock_buf_, cw, ch, LV_COLOR_FORMAT_RGB565);
++
++        date_label_ = lv_label_create(idle_box_);
++        lv_obj_set_style_text_color(date_label_, lv_color_hex(0x9AA3B5), 0);
++        lv_label_set_text(date_label_, "");
++
++        weather_row_ = lv_obj_create(idle_box_);
++        lv_obj_set_size(weather_row_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
++        lv_obj_set_style_bg_opa(weather_row_, LV_OPA_TRANSP, 0);
++        lv_obj_set_style_border_width(weather_row_, 0, 0);
++        lv_obj_set_style_pad_all(weather_row_, 0, 0);
++        lv_obj_set_style_pad_column(weather_row_, 8, 0);
++        lv_obj_set_flex_flow(weather_row_, LV_FLEX_FLOW_ROW);
++        lv_obj_set_flex_align(weather_row_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
++        lv_obj_remove_flag(weather_row_, LV_OBJ_FLAG_SCROLLABLE);
++        weather_icon_ = lv_canvas_create(weather_row_);
++        lv_canvas_set_buffer(weather_icon_, icon_buf_, iw, iw, LV_COLOR_FORMAT_RGB565);
++        weather_label_ = lv_label_create(weather_row_);
++        lv_obj_set_style_text_color(weather_label_, theme->text_color(), 0);
++        lv_obj_add_flag(weather_row_, LV_OBJ_FLAG_HIDDEN);  // пока погода не получена
++
++        lv_obj_add_flag(idle_box_, LV_OBJ_FLAG_HIDDEN);
++        weather_dirty_ = true;
++        return true;
++    }
++
++    void SetTopBarTimeVisible(bool visible) {
++        if (status_label_ != nullptr) {
++            lv_obj_set_style_opa(status_label_, visible ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
++        }
++    }
++
++    void RedrawWeather() {
++        weather_dirty_ = false;
++        if (weather_code_ < 0) {
++            return;
++        }
++        auto theme = static_cast<LvglTheme*>(current_theme_);
++        lyoha_clock::DrawIcon(icon_buf_, kIconScale, lyoha_clock::IconForCode(weather_code_),
++                              lv_color_to_u16(theme->background_color()));
++        lv_obj_invalidate(weather_icon_);
++        char text[48];
++        snprintf(text, sizeof(text), "%d° %s", (int)lroundf(weather_temp_), lyoha_clock::TextForCode(weather_code_));
++        lv_label_set_text(weather_label_, text);
++        lv_obj_remove_flag(weather_row_, LV_OBJ_FLAG_HIDDEN);
++    }
++
++public:
++    // Вызывается раз в секунду. show=false — спрятать часы (Лёха слушает/говорит).
++    void UpdateIdleClock(bool show) {
++        DisplayLockGuard lock(this);
++        if (!CreateIdleClock()) {
++            return;
++        }
++        time_t now = time(nullptr);
++        struct tm tm_now;
++        localtime_r(&now, &tm_now);
++        // Предупреждения (перегрев, низкий заряд) важнее часов — не закрываем их.
++        auto visible = [](lv_obj_t* o) { return o != nullptr && !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN); };
++        if (visible(high_temp_popup_) || visible(low_battery_popup_)) {
++            show = false;
++        }
++        if (!show || tm_now.tm_year < 2025 - 1900) {  // время ещё не синхронизировано
++            if (!lv_obj_has_flag(idle_box_, LV_OBJ_FLAG_HIDDEN)) {
++                lv_obj_add_flag(idle_box_, LV_OBJ_FLAG_HIDDEN);
++            }
++            last_clock_key_ = -1;
++            SetTopBarTimeVisible(true);
++            return;
++        }
++        auto theme = static_cast<LvglTheme*>(current_theme_);
++        lv_obj_set_style_bg_color(idle_box_, theme->background_color(), 0);
++        const bool colon_on = (tm_now.tm_sec % 2) == 0;
++        const int key = ((tm_now.tm_yday * 24 + tm_now.tm_hour) * 60 + tm_now.tm_min) * 2 + (colon_on ? 1 : 0);
++        if (key != last_clock_key_) {
++            last_clock_key_ = key;
++            lyoha_clock::DrawTime(clock_buf_, kClockScale, tm_now.tm_hour, tm_now.tm_min, colon_on,
++                                  lv_color_to_u16(theme->background_color()),
++                                  lv_color_to_u16(theme->text_color()),
++                                  lv_color_to_u16(lv_color_hex(0x5B8DEF)));
++            lv_obj_invalidate(clock_canvas_);
++            char date[48];
++            snprintf(date, sizeof(date), "%s, %d %s", lyoha_clock::WeekdayRu(tm_now.tm_wday), tm_now.tm_mday,
++                     lyoha_clock::MonthRu(tm_now.tm_mon));
++            lv_label_set_text(date_label_, date);
++        }
++        if (weather_dirty_) {
++            RedrawWeather();
++        }
++        SetTopBarTimeVisible(false);  // большие часы уже на экране — маленькие сверху не нужны
++        if (lv_obj_has_flag(idle_box_, LV_OBJ_FLAG_HIDDEN)) {
++            lv_obj_move_foreground(idle_box_);
++            lv_obj_remove_flag(idle_box_, LV_OBJ_FLAG_HIDDEN);
++        }
++    }
++
++    // ---------- Лёха: список дел на экране ----------
++private:
++    lv_obj_t* list_box_ = nullptr;
++    lv_obj_t* countdown_label_ = nullptr;
++    lv_obj_t* list_title_ = nullptr;
++    lv_obj_t* list_body_ = nullptr;
++    std::string list_title_text_;
++    std::vector<lv_obj_t*> list_lines_;
++    std::vector<int> page_starts_;  // индекс первой строки каждой страницы
++    int page_ = 0;
++
++    // Разбить строки на страницы по реальной высоте (длинные строки переносятся).
++    void Paginate() {
++        page_starts_.clear();
++        for (auto* l : list_lines_) {
++            lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
++        }
++        lv_obj_update_layout(list_box_);
++        const int avail = lv_obj_get_content_height(list_box_) - lv_obj_get_height(list_title_) -
++                          lv_obj_get_style_pad_row(list_box_, LV_PART_MAIN);
++        const int gap = lv_obj_get_style_pad_row(list_body_, LV_PART_MAIN);
++        int used = 0;
++        for (int i = 0; i < (int)list_lines_.size(); i++) {
++            const int h = lv_obj_get_height(list_lines_[i]);
++            if (i == 0 || used + gap + h > avail) {
++                if (i != 0 || page_starts_.empty()) {
++                    page_starts_.push_back(i);
++                }
++                used = h;
++            } else {
++                used += gap + h;
++            }
++        }
++        if (page_starts_.empty()) {
++            page_starts_.push_back(0);
++        }
++    }
++
++    void ShowPage(int page) {
++        page_ = std::clamp(page, 0, (int)page_starts_.size() - 1);
++        const int from = page_starts_[page_];
++        const int to = page_ + 1 < (int)page_starts_.size() ? page_starts_[page_ + 1] : (int)list_lines_.size();
++        for (int i = 0; i < (int)list_lines_.size(); i++) {
++            if (i >= from && i < to) {
++                lv_obj_remove_flag(list_lines_[i], LV_OBJ_FLAG_HIDDEN);
++            } else {
++                lv_obj_add_flag(list_lines_[i], LV_OBJ_FLAG_HIDDEN);
++            }
++        }
++        std::string title = list_title_text_;
++        if (page_starts_.size() > 1) {
++            title += "  " + std::to_string(page_ + 1) + "/" + std::to_string(page_starts_.size());
++        }
++        lv_label_set_text(list_title_, title.c_str());
++    }
++
++    bool CreateListBox() {
++        if (list_box_ != nullptr) {
++            return true;
++        }
++        if (container_ == nullptr || top_bar_ == nullptr) {
++            return false;
++        }
++        auto theme = static_cast<LvglTheme*>(current_theme_);
++        lv_obj_update_layout(top_bar_);
++        const int top = lv_obj_get_height(top_bar_);
++        list_box_ = lv_obj_create(lv_screen_active());
++        lv_obj_set_size(list_box_, LV_HOR_RES, LV_VER_RES - top);
++        lv_obj_set_pos(list_box_, 0, top);
++        lv_obj_set_style_radius(list_box_, 0, 0);
++        lv_obj_set_style_border_width(list_box_, 0, 0);
++        lv_obj_set_style_pad_hor(list_box_, 10, 0);
++        lv_obj_set_style_pad_ver(list_box_, 6, 0);
++        lv_obj_set_style_pad_row(list_box_, 6, 0);
++        lv_obj_set_style_bg_color(list_box_, theme->background_color(), 0);
++        lv_obj_set_style_bg_opa(list_box_, LV_OPA_COVER, 0);
++        lv_obj_set_scrollbar_mode(list_box_, LV_SCROLLBAR_MODE_OFF);
++        lv_obj_set_flex_flow(list_box_, LV_FLEX_FLOW_COLUMN);
++
++        list_title_ = lv_label_create(list_box_);
++        lv_obj_set_style_text_color(list_title_, lv_color_hex(0x5B8DEF), 0);
++        lv_obj_set_width(list_title_, lv_pct(100));
++        lv_label_set_long_mode(list_title_, LV_LABEL_LONG_DOT);
++
++        // Тело — колонка строк: каждая строка отдельной меткой, чтобы красить по отдельности.
++        list_body_ = lv_obj_create(list_box_);
++        lv_obj_set_size(list_body_, lv_pct(100), LV_SIZE_CONTENT);
++        lv_obj_set_style_bg_opa(list_body_, LV_OPA_TRANSP, 0);
++        lv_obj_set_style_border_width(list_body_, 0, 0);
++        lv_obj_set_style_pad_all(list_body_, 0, 0);
++        lv_obj_set_style_pad_row(list_body_, 4, 0);
++        lv_obj_set_flex_flow(list_body_, LV_FLEX_FLOW_COLUMN);
++        lv_obj_remove_flag(list_body_, LV_OBJ_FLAG_SCROLLABLE);
++
++        lv_obj_add_flag(list_box_, LV_OBJ_FLAG_HIDDEN);
++        return true;
++    }
++
++public:
++    void SetCountdown(const std::string& text) {
++        DisplayLockGuard lock(this);
++        if (text.empty()) {
++            if (countdown_label_) lv_obj_add_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
++            return;
++        }
++        if (!countdown_label_) {
++            countdown_label_ = lv_label_create(lv_layer_top());
++            lv_obj_set_width(countdown_label_, LV_HOR_RES);
++            lv_label_set_long_mode(countdown_label_, LV_LABEL_LONG_DOT);
++            lv_obj_align(countdown_label_, LV_ALIGN_TOP_MID, 0, 0);
++            lv_obj_set_style_bg_opa(countdown_label_, LV_OPA_COVER, 0);
++            lv_obj_set_style_bg_color(countdown_label_, lv_color_black(), 0);
++            lv_obj_set_style_text_color(countdown_label_, lv_color_white(), 0);
++            auto theme = static_cast<LvglTheme*>(current_theme_);
++            lv_obj_set_style_text_font(countdown_label_, theme->text_font()->font(), 0);
++            lv_obj_set_style_text_align(countdown_label_, LV_TEXT_ALIGN_CENTER, 0);
++        }
++        lv_label_set_text(countdown_label_, text.c_str());
++        lv_obj_remove_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
++    }
++
++    bool IsListShown() {
++        DisplayLockGuard lock(this);
++        return list_box_ != nullptr && !lv_obj_has_flag(list_box_, LV_OBJ_FLAG_HIDDEN);
++    }
++
++    void ShowList(const std::string& title, const std::string& body) {
++        DisplayLockGuard lock(this);
++        if (!CreateListBox()) {
++            return;
++        }
++        if (idle_box_ != nullptr) {
++            lv_obj_add_flag(idle_box_, LV_OBJ_FLAG_HIDDEN);
++            last_clock_key_ = -1;
++        }
++        SetTopBarTimeVisible(true);
++        list_title_text_ = title;
++        lv_label_set_text(list_title_, title.c_str());
++        list_lines_.clear();
++        // Строка с меткой в начале: «!» — просроченное дело, «~» — дело без даты.
++        lv_obj_clean(list_body_);
++        auto theme = static_cast<LvglTheme*>(current_theme_);
++        size_t start = 0;
++        while (start <= body.size()) {
++            size_t end = body.find('\n', start);
++            if (end == std::string::npos) {
++                end = body.size();
++            }
++            std::string line = body.substr(start, end - start);
++            start = end + 1;
++            if (line.empty()) {
++                if (end == body.size()) break;
++                continue;
++            }
++            // «!» — просрочено (красным), «~» — без даты (серым)
++            const char mark = line[0];
++            if (mark == '!' || mark == '~') {
++                line.erase(0, 1);
++            }
++            lv_obj_t* label = lv_label_create(list_body_);
++            lv_obj_set_width(label, lv_pct(100));
++            lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
++            lv_obj_set_style_text_color(label, mark == '!' ? lv_color_hex(0xFF4D4D)
++                                               : mark == '~' ? lv_color_hex(0x9AA3B5)
++                                                             : theme->text_color(), 0);
++            lv_label_set_text(label, line.c_str());
++            list_lines_.push_back(label);
++            if (end == body.size()) break;
++        }
++        lv_obj_scroll_to_y(list_box_, 0, LV_ANIM_OFF);
++        lv_obj_move_foreground(list_box_);
++        lv_obj_remove_flag(list_box_, LV_OBJ_FLAG_HIDDEN);
++        Paginate();
++        ShowPage(0);
++        // предупреждения остаются поверх списка
++        if (high_temp_popup_ != nullptr) lv_obj_move_foreground(high_temp_popup_);
++        if (low_battery_popup_ != nullptr) lv_obj_move_foreground(low_battery_popup_);
++    }
++
++    // Перелистнуть список: +1 вперёд, -1 назад. false — листать некуда.
++    bool TurnListPage(int delta) {
++        DisplayLockGuard lock(this);
++        if (list_box_ == nullptr || lv_obj_has_flag(list_box_, LV_OBJ_FLAG_HIDDEN)) {
++            return false;
++        }
++        int target = page_ + delta;
++        if (target < 0 || target >= (int)page_starts_.size()) {
++            return false;
++        }
++        ShowPage(target);
++        return true;
++    }
++
++    void HideList() {
++        DisplayLockGuard lock(this);
++        if (list_box_ != nullptr && !lv_obj_has_flag(list_box_, LV_OBJ_FLAG_HIDDEN)) {
++            lv_obj_add_flag(list_box_, LV_OBJ_FLAG_HIDDEN);
++        }
++    }
++
++    void SetIdleWeather(float temp_c, int wmo_code) {
++        DisplayLockGuard lock(this);
++        weather_temp_ = temp_c;
++        weather_code_ = wmo_code;
++        weather_dirty_ = true;
++    }
+ };
+ 
+ 
+diff --git a/main/display/lvgl_display/lvgl_display.cc b/main/display/lvgl_display/lvgl_display.cc
+index 12a887e..de11899 100644
+--- a/main/display/lvgl_display/lvgl_display.cc
++++ b/main/display/lvgl_display/lvgl_display.cc
+@@ -267,7 +267,7 @@ void LvglDisplay::UpdateStatusBar(bool update_all) {
+         // Check low battery popup only when clock tick event is triggered
+         // Because when initializing, the battery level is not ready yet.
+         if (low_battery_popup_ != nullptr && !update_all) {
+-            if (strcmp(icon, MATERIAL_SYMBOLS_BATTERY_ANDROID_0) == 0 && discharging) {
++            if (!charging && discharging && battery_level <= low_battery_threshold_) {
+                 if (lv_obj_has_flag(low_battery_popup_,
+                                     LV_OBJ_FLAG_HIDDEN)) {  // Show if low battery popup is hidden
+                     lv_obj_remove_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
+diff --git a/main/display/lvgl_display/lvgl_display.h b/main/display/lvgl_display/lvgl_display.h
+index 465e020..4d74b28 100644
+--- a/main/display/lvgl_display/lvgl_display.h
++++ b/main/display/lvgl_display/lvgl_display.h
+@@ -21,6 +21,7 @@ public:
+     LvglDisplay();
+     virtual ~LvglDisplay();
+ 
++    void SetLowBatteryThreshold(int percent) { low_battery_threshold_ = percent; }
+     virtual void SetStatus(const char* status);
+     virtual void ShowNotification(const char* notification, int duration_ms = 3000);
+     virtual void ShowNotification(const std::string& notification, int duration_ms = 3000);
+@@ -45,6 +46,7 @@ protected:
+     lv_obj_t* low_battery_popup_ = nullptr;
+     lv_obj_t* low_battery_label_ = nullptr;
+ 
++    int low_battery_threshold_ = 0;
+     const char* battery_icon_ = nullptr;
+     const char* network_icon_ = nullptr;
+     bool muted_ = false;
+diff --git a/main/ota.cc b/main/ota.cc
+index 253abfa..e88e503 100644
+--- a/main/ota.cc
++++ b/main/ota.cc
+@@ -1,3 +1,4 @@
++#include "../lyoha/device_auth.h"
+ #include "ota.h"
+ #include "assets/lang_config.h"
+ #include "cjson_utils.h"
+@@ -57,16 +58,7 @@ Ota::~Ota() {
+ }
+ 
+ std::string Ota::GetCheckVersionUrl() {
+-    Settings settings("wifi", false);
+-    std::string url = settings.GetString("ota_url");
+-    if (!wifi_config::IsValidOtaUrl(url)) {
+-        ESP_LOGW(TAG, "Ignoring invalid saved OTA URL; using the default");
+-        url.clear();
+-    }
+-    if (url.empty()) {
+-        url = CONFIG_OTA_URL;
+-    }
+-    return url;
++    return CONFIG_OTA_URL;
+ }
+ 
+ std::unique_ptr<Http> Ota::SetupHttp() {
+@@ -75,6 +67,7 @@ std::unique_ptr<Http> Ota::SetupHttp() {
+     auto http = network->CreateHttp(0);
+     auto user_agent = SystemInfo::GetUserAgent();
+     http->SetHeader("Activation-Version", has_serial_number_ ? "2" : "1");
++    http->SetHeader("X-Lyoha-Key", kDeviceKey);
+     http->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+     http->SetHeader("Client-Id", board.GetUuid());
+     if (has_serial_number_) {
+@@ -315,6 +308,11 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
+ 
+     auto network = Board::GetInstance().GetNetwork();
+     auto http = network->CreateHttp(0);
++    if (firmware_url.rfind(std::string(CONFIG_OTA_URL) + "download/", 0) != 0) {
++        return false;
++    }
++    http->SetHeader("X-Lyoha-Key", kDeviceKey);
++    http->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+     if (auto opened = http->Open("GET", firmware_url); !opened) {
+         ESP_LOGE(TAG, "Failed to open HTTP connection: %s", opened.error().ToString().c_str());
+         return false;
+diff --git a/main/protocols/websocket_protocol.cc b/main/protocols/websocket_protocol.cc
+index 047805c..77853f3 100644
+--- a/main/protocols/websocket_protocol.cc
++++ b/main/protocols/websocket_protocol.cc
+@@ -1,3 +1,4 @@
++#include "../../lyoha/device_auth.h"
+ #include "websocket_protocol.h"
+ #include "application.h"
+ #include "board.h"
+@@ -102,6 +103,10 @@ bool WebsocketProtocol::OpenAudioChannel() {
+         websocket_->SetHeader("Authorization", token.c_str());
+     }
+     websocket_->SetHeader("Protocol-Version", std::to_string(version_).c_str());
++    if (url != kVoiceUrl) {
++        return false;
++    }
++    websocket_->SetHeader("X-Lyoha-Key", kDeviceKey);
+     websocket_->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+     websocket_->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
+ 
+diff --git a/scripts/build_default_assets.py b/scripts/build_default_assets.py
+index d7abd36..50fb9ee 100755
+--- a/scripts/build_default_assets.py
++++ b/scripts/build_default_assets.py
+@@ -861,6 +861,10 @@ def get_emoji_collection_path(default_emoji_collection, noto_fonts_path, project
+     """
+     if not default_emoji_collection:
+         return None
++
++    # A directory path is used as a custom emoji collection (e.g. lyoha/emoji)
++    if os.path.isdir(default_emoji_collection):
++        return default_emoji_collection
+     
+     # Special handling for otto-gif collection
+     if default_emoji_collection == 'otto-gif':
+@@ -1072,12 +1076,15 @@ def main():
+             "language": language,
+             "duration": 3000,  # Default duration in ms
+             "threshold": custom_wake_word_config['threshold'],
++            # Several pronunciations can be given separated by ';' (e.g. "lie ha;liao ha")
+             "commands": [
+                 {
+-                    "command": custom_wake_word_config['wake_word'],
++                    "command": phrase.strip(),
+                     "text": custom_wake_word_config['display'],
+                     "action": "wake"
+                 }
++                for phrase in custom_wake_word_config['wake_word'].split(';')
++                if phrase.strip()
+             ]
+         }
+         print(f"  custom wake word: {custom_wake_word_config['wake_word']} ({custom_wake_word_config['display']})")

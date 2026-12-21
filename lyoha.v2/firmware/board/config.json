@@ -1,0 +1,8 @@
+{
+    "manufacturer": "lcdwiki",
+    "type": "lyoha-v2",
+    "target": "esp32s3",
+    "builds": [
+        {"name": "lyoha-v2", "sdkconfig_append": []}
+    ]
+}

@@ -1,0 +1,49 @@
+# Апстрим-клоны (изменения прошивки — в firmware/lyoha-firmware.patch)
+/xiaozhi-esp32/
+/xiaozhi-esp32-server/
+
+# Секреты и личные данные
+server/.env
+.env
+server/data/planner/
+server/data/bin/
+server/data/tmp/
+server/data/.memory.yaml
+server/debug/
+
+# Большие модели и сборки
+server/models/
+server/piper/voices/
+server/silero/models/
+*.bin
+
+# Картинки не для репозитория
+/face/
+/voice-samples/
+
+# Мусор
+server/pull.log
+server/music/
+__pycache__/
+*.pyc
+tmp/
+
+# Генерации лиц (исходники 1024px) — большие
+/lyoha-faces/
+
+/server/data/*
+!/server/data/.config.yaml.example
+!/server/data/.wakeup_words.yaml
+!/server/data/lyoha-prompt-template.txt
+/firmware/sdkconfig.lyoha
+/lyoha.v2/firmware/sdkconfig.lyoha
+*.db
+*.db-*
+*.sqlite*
+*.log
+.env.*
+!.env.example
+*.local.json
+*.pem
+*.key
+device_auth.h
